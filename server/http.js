@@ -1,0 +1,37 @@
+'use strict';
+const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {randomBytes}=require('node:crypto');
+const {HostError}=require('./database');
+const {B}=require('./core');
+const root=path.join(__dirname,'..','frontend');
+const ips=()=>Object.values(os.networkInterfaces()).flat().filter(x=>x&&x.family==='IPv4'&&!x.internal).map(x=>x.address);
+const staticFiles={'/style.css':['style.css','text/css; charset=utf-8'],'/app.js':['app.js','text/javascript; charset=utf-8'],'/viewer.js':['viewer.js','text/javascript; charset=utf-8'],'/common.js':['common.js','text/javascript; charset=utf-8']};
+const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"};
+function send(res,status,body,type='application/json; charset=utf-8',extra={}){res.writeHead(status,{...headers,'Content-Type':type,...extra});res.end(type.startsWith('application/json')&&typeof body!=='string'?JSON.stringify(body):body);}
+function file(res,name,type){send(res,200,fs.readFileSync(path.join(root,name)),type);}
+async function body(req,limit=65536){if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))throw new HostError('Content-Type deve ser application/json.',415);if(Number(req.headers['content-length'])>limit){req.resume();throw new HostError('Arquivo acima do limite.',413);}const chunks=[];let size=0;for await(const c of req){size+=c.length;if(size>limit){req.resume();throw new HostError('Arquivo acima do limite.',413);}chunks.push(c);}return Buffer.concat(chunks).toString('utf8');}
+async function json(req){try{const o=JSON.parse(await body(req));if(!o||typeof o!=='object'||Array.isArray(o))throw Error();return o;}catch(e){if(e instanceof HostError)throw e;throw new HostError('JSON inválido.');}}
+function createServer(store,{admin=true,lanPort=null,lanAddress=null}={}){
+ const csrf=randomBytes(32).toString('base64url');
+ const server=http.createServer(async(req,res)=>{try{
+  const port=server.address().port,host=req.headers.host,allowed=admin?[`127.0.0.1:${port}`]:[...ips(),lanAddress,'127.0.0.1'].filter(Boolean).map(i=>`${i}:${port}`);
+  if(!allowed.includes(host))throw new HostError('Endereço não autorizado.',403);
+  if(admin&&req.socket.remoteAddress!=='127.0.0.1')throw new HostError('Painel somente no computador do Host.',403);
+  const u=new URL(req.url,'http://'+host),p=u.pathname,method=req.method;
+  if(req.headers.origin&&req.headers.origin!==`http://${host}`)throw new HostError('Origem não autorizada.',403);
+  if(req.headers['sec-fetch-site']==='cross-site')throw new HostError('Origem não autorizada.',403);
+  if(method==='GET'&&p==='/')return file(res,admin?'index.html':'viewer.html','text/html; charset=utf-8');
+  if(method==='GET'&&Object.hasOwn(staticFiles,p)&&(!admin?p!=='/app.js':p!=='/viewer.js'))return file(res,...staticFiles[p]);
+  if(method==='GET'&&p==='/api/v1/health')return send(res,200,{service:'ChessKing Host',version:'0.1.0-dev',core:'3.1.1',mode:admin?'admin':'viewer'});
+  if(!admin){if(method==='GET'&&p==='/api/v1/view')return send(res,200,store.view((req.headers.authorization||'').replace(/^Bearer /,'')));throw new HostError('Acesso somente para visualização.',403);}
+  if(method==='GET'&&p==='/api/v1/config')return send(res,200,{csrf,lan:lanPort?ips().map(ip=>`http://${ip}:${lanPort}`):[]});
+  if(method==='GET'&&p==='/api/v1/sessions')return send(res,200,store.list());
+  if(method==='POST'&&(req.headers['x-chessking-csrf']!==csrf||req.headers.origin!==`http://${host}`))throw new HostError('Credencial de operação ou origem inválida.',403);
+  if(method==='POST'&&p==='/api/v1/sessions')return send(res,201,await store.importRequest(await body(req,B.MAX_BYTES)));
+  const m=p.match(/^\/api\/v1\/sessions\/([0-9a-f-]{36})(?:\/(command|close|return|viewer))?$/);
+  if(m){const [,id,action]=m;if(method==='GET'&&!action)return send(res,200,store.get(id));if(method==='GET'&&action==='return')return send(res,200,await store.exportReturn(id),'application/json; charset=utf-8',{'Content-Disposition':`attachment; filename="chessking-${id}-retorno.json"`});if(method==='POST'){const b=await json(req);if(action==='command')return send(res,200,store.command(id,b.revision,b.command??{}));if(action==='close')return send(res,200,store.close(id,b.revision));if(action==='viewer'){if(!lanPort)throw new HostError('Inicie o Host com --lan para habilitar a visualização.');if(typeof b.enabled!=='boolean')throw new HostError('Estado inválido.');return send(res,200,store.viewer(id,b.revision,b.enabled));}}}
+  throw new HostError('Recurso não encontrado.',404);
+ }catch(e){if(!res.headersSent&&!res.destroyed)send(res,e.status||400,{error:e.message||'Falha na operação.'});}});
+ server.requestTimeout=30000;server.headersTimeout=10000;server.maxHeadersCount=60;return server;
+}
+module.exports={createServer,ips};
