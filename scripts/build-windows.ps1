@@ -31,7 +31,7 @@ $launcher = Join-Path $stage 'ChessKing-Host.exe'
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar lançador' }
 & $launcher --check
 if ($LASTEXITCODE -ne 0) { throw 'Falha na verificação do executável' }
-& (Join-Path $runtime 'node.exe') --test tests/host.test.cjs
+& (Join-Path $runtime 'node.exe') --test tests/*.test.cjs
 if ($LASTEXITCODE -ne 0) { throw 'Falha nos testes com o runtime portátil' }
 # Exercise the actual packaged launcher and server, without launching a browser.
 function Get-FreePort {
@@ -50,7 +50,7 @@ try {
     try {
       $admin = Invoke-RestMethod "http://127.0.0.1:${adminPort}/api/v1/health" -TimeoutSec 1
       $viewer = Invoke-RestMethod "http://127.0.0.1:${viewerPort}/api/v1/health" -TimeoutSec 1
-      if ($admin.mode -eq 'admin' -and $viewer.mode -eq 'viewer' -and $admin.version -eq '0.1.1-dev') { $ready = $true; break }
+      if ($admin.mode -eq 'admin' -and $viewer.mode -eq 'viewer' -and $admin.version -eq '0.2.0-dev') { $ready = $true; break }
     } catch { Start-Sleep -Milliseconds 250 }
   }
   if (!$ready) { throw 'Servidor portátil não respondeu nas duas portas' }

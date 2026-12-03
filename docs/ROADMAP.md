@@ -4,7 +4,8 @@ O Host tem versões próprias; o Core permanece na v3.1.1 nesta entrega. O Roadm
 
 1. **0.1.0-dev** — servidor local, banco SQLite, transferência manual, painel local e leitura experimental. Sem arbitragem remota.
 - **0.1.1-dev** — distribuição portátil antecipada: lançador Windows, runtime Node 22 incluído e workflow de build/testes.
-2. **0.2.x-dev** — sessões e convites de edição de uso único, nome/apelido, credencial por colaborador, expiração, revogação e escopo de mesas. Permissões no servidor, com testes antes de ativar edição na LAN.
+2. **0.2.0-dev** — convites de edição de uso único, nome/apelido, credencial por colaborador, expiração, revogação e escopo de mesas. Lançamento remoto de resultados pendentes, consulta periódica e autoria.
+- **0.2.1–0.2.2-dev** — permissões granulares, gestão de árbitros e ocorrências colaborativas.
 3. **0.3.x-dev** — ChessKing Display em outro aparelho, notificações por eventos, rotação e acesso somente leitura.
 4. **0.4.x-dev** — operações idempotentes, revisão por partida, recuperação após desconexão, fila persistente, conflitos explícitos e auditoria de autores. Estudar HTTPS local.
 5. **1.0.0** — testes reais Windows/Android, consolidação da distribuição portátil, segurança e documentação consolidada.

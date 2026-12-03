@@ -7,10 +7,10 @@ const B=require('../vendor/chessking/modules/backup/backup.js');
 const competition=(d,kind)=>kind==='individual'?d.events[0]:d.teamEvents[0];
 const clone=x=>JSON.parse(JSON.stringify(x));
 const requireThat=(v,m)=>{if(!v)throw Error(m)};
-function apply(payload,kind,cmd){
+function apply(payload,kind,cmd,actor="Organizador (Host)"){
  const d=clone(payload),t=competition(d,kind),individual=kind==='individual',r=t.rounds.at(-1),op=cmd.type;
  const originalOperator=individual?A.get(t).operator:null;
- if(individual)A.get(t).operator='Organizador (Host)';
+ if(individual)A.get(t).operator=actor;
  const before=individual?A.snapshot(t):null;
  if(op==='generate'){
   if(individual){A.guard(t);requireThat(!E.finished(t),'Torneio concluído.');requireThat(t.rounds.every(E.roundDone),'Conclua a rodada anterior.');const rd=E.nextRound(t);t.rounds.push(rd);E.consumeRequests(t,rd);}
@@ -27,7 +27,7 @@ function apply(payload,kind,cmd){
   if(op==='review'){requireThat(!A.reviewed(t,r),'Rodada já conferida.');A.review(t,r,'Organizador (Host)','Conferência no ChessKing Host.');}
   else A.reopen(t,r,cmd.reason);
  }else throw Error('Operação não implementada.');
- if(individual){A.diff(t,before);A.log(t,'Conectividade','Operação do organizador no Host: '+op,t.rounds.at(-1)?.no??null);A.get(t).operator=originalOperator;}
+ if(individual){A.diff(t,before);A.log(t,'Conectividade','Operação no Host: '+op,t.rounds.at(-1)?.no??null);A.get(t).operator=originalOperator;}
  return F.payload(d,kind,t.id);
 }
 function projection(payload,kind){
