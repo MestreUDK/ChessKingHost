@@ -1,0 +1,34 @@
+name: Compilar Host para Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+permissions:
+  contents: read
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          architecture: x64
+          check-latest: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Testes do Host
+        run: npm test
+      - name: Preparar pacote portátil
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+      - name: Disponibilizar ZIP para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChessKing-Host-v0.1.1-dev-windows-x64
+          path: dist/portable/
+          if-no-files-found: error
+          retention-days: 30
