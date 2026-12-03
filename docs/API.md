@@ -1,4 +1,4 @@
-# Contrato inicial — Host v0.1.0-dev
+# Contrato inicial — Host v0.1.1-dev
 
 O servidor local administra uma competição por sessão. Não implementa ainda o contrato remoto completo do Core. A API `/api/v1` usa JSON; todos os comandos do organizador exigem `Origin` exata e `X-ChessKing-CSRF` da configuração local. O painel escuta somente em `127.0.0.1`. A porta opcional LAN oferece apenas visualização autorizada. Não há CORS, autenticação de árbitros ou acesso remoto ao painel.
 

@@ -22,7 +22,7 @@ function createServer(store,{admin=true,lanPort=null,lanAddress=null}={}){
   if(req.headers['sec-fetch-site']==='cross-site')throw new HostError('Origem não autorizada.',403);
   if(method==='GET'&&p==='/')return file(res,admin?'index.html':'viewer.html','text/html; charset=utf-8');
   if(method==='GET'&&Object.hasOwn(staticFiles,p)&&(!admin?p!=='/app.js':p!=='/viewer.js'))return file(res,...staticFiles[p]);
-  if(method==='GET'&&p==='/api/v1/health')return send(res,200,{service:'ChessKing Host',version:'0.1.0-dev',core:'3.1.1',mode:admin?'admin':'viewer'});
+  if(method==='GET'&&p==='/api/v1/health')return send(res,200,{service:'ChessKing Host',version:'0.1.1-dev',core:'3.1.1',mode:admin?'admin':'viewer'});
   if(!admin){if(method==='GET'&&p==='/api/v1/view')return send(res,200,store.view((req.headers.authorization||'').replace(/^Bearer /,'')));throw new HostError('Acesso somente para visualização.',403);}
   if(method==='GET'&&p==='/api/v1/config')return send(res,200,{csrf,lan:lanPort?ips().map(ip=>`http://${ip}:${lanPort}`):[]});
   if(method==='GET'&&p==='/api/v1/sessions')return send(res,200,store.list());

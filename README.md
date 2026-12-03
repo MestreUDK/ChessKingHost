@@ -1,6 +1,6 @@
 # ♞ ChessKing Host
 
-**v0.1.0-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
+**v0.1.1-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
 
 Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessKing/). Nesta primeira versão de desenvolvimento, importa uma competição individual ou coletiva, guarda a sessão em SQLite e disponibiliza um painel de administração local. Não substitui o Core; não usa Discloud, Supabase nem serviços externos.
 
@@ -12,23 +12,25 @@ Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessK
 - Encerramento e exportação do retorno JSON compatível com o Core. O retorno preserva a identidade original; o Core verifica o recibo e a revisão original. Não se altera o cadastro permanente.
 - Teste de rede opcional: página de somente leitura com chave aleatória revogável, nomes dos competidores, resultados e classificação; consulta a cada 3 segundos. Não é o Display final, não usa WebSocket nem permite edição pelos árbitros.
 
-## Executar no Windows
+## Executar no Windows — pacote portátil (x64)
 
-1. Instale [Node.js](https://nodejs.org/) 22.13+ (recomendado: versão LTS suportada). O Host utiliza `node:sqlite`; o Node 22 pode mostrar aviso experimental, que não impede a execução. Testado com Node 22.16.0.
-2. Extraia todo o repositório para uma pasta local gravável. Abra `Iniciar-Host.bat` (somente neste computador) ou `Iniciar-Host-Rede.bat` (visualização de teste na rede privada).
-3. Abra o endereço mostrado, normalmente `http://127.0.0.1:8080`. O painel de administração não escuta nas interfaces de rede.
-4. Para parar, pressione Ctrl+C na janela do terminal. O banco fica em `data/chessking-host.db` e é recuperado no próximo início. Não envie `data/` ao GitHub.
+Baixe o artefato **ChessKing-Host-v0.1.1-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
 
-Alternativa pelo terminal, na pasta do projeto:
+O banco permanece em `data/chessking-host.db` dentro da pasta do aplicativo. Para atualizar, pare o Host e preserve a pasta `data/` inteira; faça uma cópia de segurança. Não envie dados ao GitHub. O pacote não é assinado digitalmente e pode provocar avisos do Windows; baixe apenas do repositório confiável. A distribuição portátil é experimental.
+
+### Compilar pelo GitHub
+
+O workflow roda em Windows x64 após um push a main/master ou manualmente em Actions → Compilar Host para Windows → Run workflow. Compila o lançador Go, inclui o Node 22 oficial e sua licença (verifica SHA-256), executa os testes com o runtime incluído e verifica a inicialização HTTP. Baixe o ZIP na seção Artifacts da execução. O pacote não é publicado automaticamente em Releases. Não precisa configurar secrets, Discloud ou GitHub Pages.
+
+### Executar a partir do código-fonte (desenvolvimento)
+
+Se desejar trabalhar localmente no código, use Node.js 22.13+; o SQLite é integrado. Os arquivos BAT antigos continuam disponíveis para esse caso. Em Linux/macOS, use o terminal:
 
 ```sh
 node server.js
 node server.js --lan
-node server.js --lan --port 8080 --lan-port 8081 --data ./data
 npm test
 ```
-
-Não há dependências npm externas: não é necessário executar `npm install`. Em Linux/macOS, use os comandos no terminal. Não há executável autônomo nesta versão.
 
 ## Fluxo com o ChessKing Core
 
@@ -60,6 +62,7 @@ Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transa
 
 | Versão Host | Situação | Objetivo |
 |---|---|---|
+| 0.1.1-dev | Implementada no código | Lançador Windows portátil e compilação automatizada; validação Windows via CI. |
 | 0.1.0-dev | Implementada | Servidor, SQLite, transferência, painel local e visualização experimental. |
 | 0.2.x-dev | Planejada | Sessões colaborativas, convites individuais, apelidos, escopos e permissões verificadas no servidor. |
 | 0.3.x-dev | Planejada | Display em rede, atualização por eventos e rotação. |
