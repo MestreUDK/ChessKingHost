@@ -7,6 +7,11 @@ const X=require('./exports');
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const now=()=>new Date().toISOString();
 const tokenPattern=/^[A-Za-z0-9_-]{43}$/;
+const alphabet='0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const shortPattern=/^CK-[0-9A-HJKMNP-TV-Z]{4}-?[0-9A-HJKMNP-TV-Z]{4}$/i;
+const normalizeCode=s=>typeof s==='string'&&shortPattern.test(s.trim())?'CK-'+s.trim().toUpperCase().slice(3).replace('-',''):null;
+const codeHash=s=>hash('short-invite:'+s);
+const newCode=()=>{const raw=Array.from(randomBytes(8),b=>alphabet[b&31]).join('');return 'CK-'+raw.slice(0,4)+'-'+raw.slice(4);};
 const secret=()=>randomBytes(32).toString('base64url');
 const deadline=hours=>new Date(Date.now()+hours*3600000).toISOString();
 class HostError extends Error{constructor(message,status=400){super(message);this.status=status;}}
@@ -21,6 +26,10 @@ function openStore(filename){
  joined TEXT, access_expires TEXT, revoked TEXT);
  CREATE INDEX IF NOT EXISTS collab_session ON collaborators(session_id);`);
  if(!db.prepare('PRAGMA table_info(collaborators)').all().some(c=>c.name==='permissions'))db.exec(`ALTER TABLE collaborators ADD COLUMN permissions TEXT NOT NULL DEFAULT '["result"]'`);
+ const collabColumns=db.prepare('PRAGMA table_info(collaborators)').all().map(c=>c.name);
+ if(!collabColumns.includes('code_hash'))db.exec('ALTER TABLE collaborators ADD COLUMN code_hash TEXT');
+ if(!collabColumns.includes('code_expires'))db.exec('ALTER TABLE collaborators ADD COLUMN code_expires TEXT');
+ db.exec('CREATE UNIQUE INDEX IF NOT EXISTS collab_code_hash ON collaborators(code_hash) WHERE code_hash IS NOT NULL');
  const columns=db.prepare('PRAGMA table_info(audit)').all().map(c=>c.name);
  if(!columns.includes('actor'))db.exec("ALTER TABLE audit ADD COLUMN actor TEXT NOT NULL DEFAULT 'Organizador (Host)'");
  if(!columns.includes('actor_id'))db.exec('ALTER TABLE audit ADD COLUMN actor_id TEXT');
@@ -35,25 +44,28 @@ function openStore(filename){
   if(db.prepare("SELECT id FROM sessions WHERE kind=? AND tournament_id=? AND state='active'").get(p.kind,p.tournamentId))throw new HostError('Já existe uma sessão ativa desta competição.',409);
   const id=randomUUID(),ts=now();db.prepare("INSERT INTO sessions(id,transfer_id,kind,tournament_id,request,payload,state,created,updated) VALUES(?,?,?,?,?,?,'active',?,?)").run(id,p.transferId,p.kind,p.tournamentId,F.serialize(p),JSON.stringify(p.payload),ts,ts);audit(id,0,'import');return summary(get(id));});}
  function command(id,revision,cmd){return tx(()=>{const s=get(id);check(s,revision);const updated=apply(JSON.parse(s.payload),s.kind,cmd);db.prepare('UPDATE sessions SET payload=?,revision=revision+1,updated=? WHERE id=?').run(JSON.stringify(updated),now(),id);audit(id,revision+1,cmd.type);return summary(get(id));});}
- function close(id,revision){return tx(()=>{const s=get(id);check(s,revision);db.prepare("UPDATE sessions SET state='closed',viewer_hash=NULL,revision=revision+1,updated=? WHERE id=?").run(now(),id);db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,token_hash=NULL WHERE session_id=? AND revoked IS NULL').run(now(),id);audit(id,revision+1,'close');return summary(get(id));});}
+ function close(id,revision){return tx(()=>{const s=get(id);check(s,revision);db.prepare("UPDATE sessions SET state='closed',viewer_hash=NULL,revision=revision+1,updated=? WHERE id=?").run(now(),id);db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,code_hash=NULL,token_hash=NULL WHERE session_id=? AND revoked IS NULL').run(now(),id);audit(id,revision+1,'close');return summary(get(id));});}
  async function exportReturn(id){const s=get(id);if(s.state!=='closed')throw new HostError('Encerre a sessão antes de exportar o retorno.',409);return F.serialize(await F.createReturn(F.parse(s.request),JSON.parse(s.payload)));}
  function exportData(id,format){const s=get(id);if(!['backup','standings','rounds'].includes(format))throw new HostError('Exportação inválida.');return X[format](JSON.parse(s.payload),s.kind);}
  function viewer(id,revision,enabled){return tx(()=>{const s=get(id);check(s,revision);const token=enabled?randomBytes(24).toString('base64url'):null;db.prepare('UPDATE sessions SET viewer_hash=?,revision=revision+1,updated=? WHERE id=?').run(token?hash(token):null,now(),id);audit(id,revision+1,enabled?'viewer-enable':'viewer-revoke');return {token,session:summary(get(id))};});}
  function view(token){if(typeof token!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(token))throw new HostError('Chave inválida ou revogada.',403);const s=db.prepare("SELECT * FROM sessions WHERE viewer_hash=? AND state='active'").get(hash(token));if(!s)throw new HostError('Chave inválida ou revogada.',403);const p=projection(JSON.parse(s.payload),s.kind);p.games.forEach(g=>{delete g.advanceChoices;});return {revision:s.revision,...p};}
- function members(id){get(id);return db.prepare('SELECT id,name,first_table AS firstTable,last_table AS lastTable,created,invite_expires AS inviteExpires,joined,access_expires AS accessExpires,revoked,permissions FROM collaborators WHERE session_id=? ORDER BY created DESC').all(id).map(c=>({...c,permissions:JSON.parse(c.permissions),status:c.revoked?'revoked':(c.joined?c.accessExpires:c.inviteExpires)<=now()?'expired':c.joined?'joined':'pending'}));}
+ function members(id){get(id);return db.prepare('SELECT id,name,first_table AS firstTable,last_table AS lastTable,created,invite_expires AS inviteExpires,joined,access_expires AS accessExpires,revoked,permissions,code_expires AS codeExpires FROM collaborators WHERE session_id=? ORDER BY created DESC').all(id).map(c=>({...c,permissions:JSON.parse(c.permissions),status:c.revoked?'revoked':(c.joined?c.accessExpires:c.inviteExpires)<=now()?'expired':c.joined?'joined':'pending'}));}
  function invite(id,revision,firstTable=null,lastTable=null,permissions=P.DEFAULT){return tx(()=>{const s=get(id);check(s,revision);
   const perms=P.scope(firstTable,lastTable,permissions,s.kind);
   if(db.prepare('SELECT COUNT(*) AS n FROM collaborators WHERE session_id=?').get(id).n>=256)throw new HostError('Limite de 256 convites por sessão.',409);
   const cid=randomUUID(),token=secret(),expires=deadline(2);
-  db.prepare('INSERT INTO collaborators(id,session_id,invite_hash,first_table,last_table,created,invite_expires,permissions) VALUES(?,?,?,?,?,?,?,?)').run(cid,id,hash(token),firstTable,lastTable,now(),expires,JSON.stringify(perms));
+  const codeExpires=deadline(.25);
+  db.prepare('UPDATE collaborators SET code_hash=NULL WHERE code_expires<=? AND code_hash IS NOT NULL').run(now());
+  let code,digest;do{code=newCode();digest=codeHash(normalizeCode(code));}while(db.prepare('SELECT id FROM collaborators WHERE code_hash=?').get(digest));
+  db.prepare('INSERT INTO collaborators(id,session_id,invite_hash,first_table,last_table,created,invite_expires,permissions,code_hash,code_expires) VALUES(?,?,?,?,?,?,?,?,?,?)').run(cid,id,hash(token),firstTable,lastTable,now(),expires,JSON.stringify(perms),digest,codeExpires);
   db.prepare('UPDATE sessions SET revision=revision+1,updated=? WHERE id=?').run(now(),id);audit(id,revision+1,'invite-create','Organizador (Host)',null,JSON.stringify({id:cid,firstTable,lastTable,permissions:perms}));
-  return {token,id:cid,expires,session:summary(get(id))};});}
- function join(token,name){if(typeof token!=='string'||!tokenPattern.test(token))throw new HostError('Convite inválido, utilizado, expirado ou revogado.',403);
+  return {token,code,codeExpires,id:cid,expires,session:summary(get(id))};});}
+ function join(token,name){const code=normalizeCode(token);if(!code&&(typeof token!=='string'||!tokenPattern.test(token)))throw new HostError('Convite inválido, utilizado, expirado ou revogado.',403);
   if(typeof name!=='string'||!name.trim()||name.trim().length>60||/[\u0000-\u001f\u007f-\u009f]/u.test(name))throw new HostError('Informe um nome ou apelido de até 60 caracteres.');
-  return tx(()=>{const c=db.prepare('SELECT * FROM collaborators WHERE invite_hash=? AND joined IS NULL AND revoked IS NULL AND invite_expires>?').get(hash(token),now());
+  return tx(()=>{const c=code?db.prepare('SELECT * FROM collaborators WHERE code_hash=? AND joined IS NULL AND revoked IS NULL AND invite_expires>? AND code_expires>?').get(codeHash(code),now(),now()):db.prepare('SELECT * FROM collaborators WHERE invite_hash=? AND joined IS NULL AND revoked IS NULL AND invite_expires>?').get(hash(token),now());
    if(!c)throw new HostError('Convite inválido, utilizado, expirado ou revogado.',403);const s=get(c.session_id);if(s.state!=='active')throw new HostError('Sessão encerrada.',403);
    const access=secret(),ts=now(),expires=deadline(24);name=name.trim();
-   db.prepare('UPDATE collaborators SET invite_hash=NULL,token_hash=?,name=?,joined=?,access_expires=? WHERE id=?').run(hash(access),name,ts,expires,c.id);
+   db.prepare('UPDATE collaborators SET invite_hash=NULL,code_hash=NULL,token_hash=?,name=?,joined=?,access_expires=? WHERE id=?').run(hash(access),name,ts,expires,c.id);
    audit(s.id,s.revision,'arbiter-join',name,c.id);return {token:access,expires,id:c.id,name};});}
  function authenticated(token){if(typeof token!=='string'||!tokenPattern.test(token))throw new HostError('Acesso inválido, expirado ou revogado.',403);
   const c=db.prepare('SELECT * FROM collaborators WHERE token_hash=? AND revoked IS NULL AND access_expires>?').get(hash(token),now());if(!c)throw new HostError('Acesso inválido, expirado ou revogado.',403);
@@ -96,7 +108,7 @@ function openStore(filename){
   db.prepare('UPDATE collaborators SET first_table=?,last_table=?,permissions=? WHERE id=?').run(firstTable,lastTable,JSON.stringify(perms),memberId);
   db.prepare('UPDATE sessions SET revision=revision+1,updated=? WHERE id=?').run(now(),id);audit(id,revision+1,'member-update','Organizador (Host)',null,JSON.stringify({id:memberId,previous,next:{firstTable,lastTable,permissions:perms}}));return summary(get(id));});}
  function revoke(id,revision,memberId){return tx(()=>{const s=get(id);check(s,revision);const c=db.prepare('SELECT * FROM collaborators WHERE id=? AND session_id=? AND revoked IS NULL').get(memberId,id);if(!c)throw new HostError('Convite ou colaborador não encontrado.',404);
-  db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,token_hash=NULL WHERE id=?').run(now(),memberId);
+  db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,code_hash=NULL,token_hash=NULL WHERE id=?').run(now(),memberId);
   db.prepare('UPDATE sessions SET revision=revision+1,updated=? WHERE id=?').run(now(),id);audit(id,revision+1,'invite-revoke','Organizador (Host)',null,memberId);return summary(get(id));});}
  return {importRequest,command,close,exportReturn,exportData,viewer,view,invite,join,arbiterView,arbiterCommand,updateMember,revoke,get:id=>({...summary(get(id)),members:members(id),audit:db.prepare('SELECT revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE session_id=? ORDER BY id DESC LIMIT 100').all(id)}),list:()=>db.prepare('SELECT * FROM sessions ORDER BY created DESC').all().map(summary),stop:()=>db.close()};
 }
