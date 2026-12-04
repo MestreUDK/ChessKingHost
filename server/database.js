@@ -3,6 +3,7 @@ const {DatabaseSync}=require('node:sqlite');
 const {randomUUID,randomBytes,createHash}=require('node:crypto');
 const {F,B,apply,projection}=require('./core');
 const P=require('./permissions');
+const X=require('./exports');
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const now=()=>new Date().toISOString();
 const tokenPattern=/^[A-Za-z0-9_-]{43}$/;
@@ -36,6 +37,7 @@ function openStore(filename){
  function command(id,revision,cmd){return tx(()=>{const s=get(id);check(s,revision);const updated=apply(JSON.parse(s.payload),s.kind,cmd);db.prepare('UPDATE sessions SET payload=?,revision=revision+1,updated=? WHERE id=?').run(JSON.stringify(updated),now(),id);audit(id,revision+1,cmd.type);return summary(get(id));});}
  function close(id,revision){return tx(()=>{const s=get(id);check(s,revision);db.prepare("UPDATE sessions SET state='closed',viewer_hash=NULL,revision=revision+1,updated=? WHERE id=?").run(now(),id);db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,token_hash=NULL WHERE session_id=? AND revoked IS NULL').run(now(),id);audit(id,revision+1,'close');return summary(get(id));});}
  async function exportReturn(id){const s=get(id);if(s.state!=='closed')throw new HostError('Encerre a sessão antes de exportar o retorno.',409);return F.serialize(await F.createReturn(F.parse(s.request),JSON.parse(s.payload)));}
+ function exportData(id,format){const s=get(id);if(!['backup','standings','rounds'].includes(format))throw new HostError('Exportação inválida.');return X[format](JSON.parse(s.payload),s.kind);}
  function viewer(id,revision,enabled){return tx(()=>{const s=get(id);check(s,revision);const token=enabled?randomBytes(24).toString('base64url'):null;db.prepare('UPDATE sessions SET viewer_hash=?,revision=revision+1,updated=? WHERE id=?').run(token?hash(token):null,now(),id);audit(id,revision+1,enabled?'viewer-enable':'viewer-revoke');return {token,session:summary(get(id))};});}
  function view(token){if(typeof token!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(token))throw new HostError('Chave inválida ou revogada.',403);const s=db.prepare("SELECT * FROM sessions WHERE viewer_hash=? AND state='active'").get(hash(token));if(!s)throw new HostError('Chave inválida ou revogada.',403);const p=projection(JSON.parse(s.payload),s.kind);p.games.forEach(g=>{delete g.advanceChoices;});return {revision:s.revision,...p};}
  function members(id){get(id);return db.prepare('SELECT id,name,first_table AS firstTable,last_table AS lastTable,created,invite_expires AS inviteExpires,joined,access_expires AS accessExpires,revoked,permissions FROM collaborators WHERE session_id=? ORDER BY created DESC').all(id).map(c=>({...c,permissions:JSON.parse(c.permissions),status:c.revoked?'revoked':(c.joined?c.accessExpires:c.inviteExpires)<=now()?'expired':c.joined?'joined':'pending'}));}
@@ -96,6 +98,6 @@ function openStore(filename){
  function revoke(id,revision,memberId){return tx(()=>{const s=get(id);check(s,revision);const c=db.prepare('SELECT * FROM collaborators WHERE id=? AND session_id=? AND revoked IS NULL').get(memberId,id);if(!c)throw new HostError('Convite ou colaborador não encontrado.',404);
   db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,token_hash=NULL WHERE id=?').run(now(),memberId);
   db.prepare('UPDATE sessions SET revision=revision+1,updated=? WHERE id=?').run(now(),id);audit(id,revision+1,'invite-revoke','Organizador (Host)',null,memberId);return summary(get(id));});}
- return {importRequest,command,close,exportReturn,viewer,view,invite,join,arbiterView,arbiterCommand,updateMember,revoke,get:id=>({...summary(get(id)),members:members(id),audit:db.prepare('SELECT revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE session_id=? ORDER BY id DESC LIMIT 100').all(id)}),list:()=>db.prepare('SELECT * FROM sessions ORDER BY created DESC').all().map(summary),stop:()=>db.close()};
+ return {importRequest,command,close,exportReturn,exportData,viewer,view,invite,join,arbiterView,arbiterCommand,updateMember,revoke,get:id=>({...summary(get(id)),members:members(id),audit:db.prepare('SELECT revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE session_id=? ORDER BY id DESC LIMIT 100').all(id)}),list:()=>db.prepare('SELECT * FROM sessions ORDER BY created DESC').all().map(summary),stop:()=>db.close()};
 }
 module.exports={openStore,HostError};

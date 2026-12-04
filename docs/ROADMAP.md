@@ -6,7 +6,8 @@ O Host tem versões próprias; o Core permanece na v3.1.1 nesta entrega. O Roadm
 - **0.1.1-dev** — distribuição portátil antecipada: lançador Windows, runtime Node 22 incluído e workflow de build/testes.
 2. **0.2.0-dev** — convites de edição de uso único, nome/apelido, credencial por colaborador, expiração, revogação e escopo de mesas. Lançamento remoto de resultados pendentes, consulta periódica e autoria.
 - **0.2.1-dev** — permissões granulares, edição de escopo/credenciais existentes, correção e reabertura delegadas e autoria.
-- **0.2.2-dev** — ocorrências e auditoria colaborativa.
+- **0.2.2-dev** — central de exportações, backup JSON e CSV, retorno destacado.
+- **0.2.3-dev (proposta)** — estudar integração do Core e Host em uma interface comum e criação direta de torneios no modo servidor; reorganizar as etapas de ocorrências e auditoria.
 3. **0.3.x-dev** — ChessKing Display em outro aparelho, notificações por eventos, rotação e acesso somente leitura.
 4. **0.4.x-dev** — operações idempotentes, revisão por partida, recuperação após desconexão, fila persistente, conflitos explícitos e auditoria de autores. Estudar HTTPS local.
 5. **0.5.0-dev** — abstrações de runtime, banco, rede e ciclo de vida para plataformas distintas.
@@ -17,3 +18,7 @@ O Host tem versões próprias; o Core permanece na v3.1.1 nesta entrega. O Roadm
 ChessKing Live será desenvolvido depois, no Core, com possível Supabase Free. Health check de disponibilidade via GitHub Actions é proposta futura, sem garantia de impedir a pausa. Meta: nenhuma RAM adicional na Discloud e nenhum custo recorrente obrigatório. Não publicar o Host diretamente na internet.
 
 A edição Android será uma distribuição do mesmo Host, no mesmo repositório e com protocolo compartilhado, não um segundo Core. A comunicação por hotspot depende da política de rede do aparelho; funcionamento em segundo plano e compatibilidade do runtime exigem validação real. Nenhum APK nesta etapa.
+
+## Direção proposta para integração
+
+Preservar o Core estático no GitHub Pages (offline) e oferecer uma distribuição portátil que sirva a mesma interface localmente, com SQLite como fonte oficial no modo colaborativo. A interface deve criar e editar torneios diretamente no Host, via comandos autenticados; o modo local mantém o armazenamento existente. Não sincronizar automaticamente localStorage entre origens nem usar chamadas HTTP inseguras de uma página HTTPS. Importação e retorno manual permanecem para migração/recuperação. A união dos repositórios e a adaptação do provedor remoto requerem planejamento e testes; não fazem parte da v0.2.2-dev.

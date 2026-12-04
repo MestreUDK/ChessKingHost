@@ -50,7 +50,7 @@ try {
     try {
       $admin = Invoke-RestMethod "http://127.0.0.1:${adminPort}/api/v1/health" -TimeoutSec 1
       $viewer = Invoke-RestMethod "http://127.0.0.1:${viewerPort}/api/v1/health" -TimeoutSec 1
-      if ($admin.mode -eq 'admin' -and $viewer.mode -eq 'viewer' -and $admin.version -eq '0.2.1-dev') { $ready = $true; break }
+      if ($admin.mode -eq 'admin' -and $viewer.mode -eq 'viewer' -and $admin.version -eq '0.2.2-dev') { $ready = $true; break }
     } catch { Start-Sleep -Milliseconds 250 }
   }
   if (!$ready) { throw 'Servidor portátil não respondeu nas duas portas' }

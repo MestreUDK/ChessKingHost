@@ -1,4 +1,4 @@
-# Contrato inicial — Host v0.2.1-dev
+# Contrato inicial — Host v0.2.2-dev
 
 O servidor local administra uma competição por sessão. Não implementa ainda o contrato remoto completo do Core. A API `/api/v1` usa JSON; todos os comandos do organizador exigem `Origin` exata e `X-ChessKing-CSRF` da configuração local. O painel escuta somente em `127.0.0.1`. A porta opcional LAN oferece leitura e operações autorizadas por árbitros, sem acesso remoto ao painel administrativo. Não há CORS.
 
@@ -12,6 +12,9 @@ O servidor local administra uma competição por sessão. Não implementa ainda 
 | POST | `/sessions/:id/command` | `{revision,command}` |
 | POST | `/sessions/:id/viewer` | `{revision,enabled}`; devolve chave em texto uma vez |
 | POST | `/sessions/:id/close` | `{revision}`; fecha sessão e revoga todos os acessos |
+| GET | `/sessions/:id/backup` | Backup JSON v10 da competição (admin, ativa ou encerrada) |
+| GET | `/sessions/:id/standings` | Classificação CSV (admin) |
+| GET | `/sessions/:id/rounds` | Todas as rodadas CSV (admin) |
 | GET | `/sessions/:id/return` | JSON de retorno após fechamento |
 | POST | `/sessions/:id/invite` | Admin: `{revision,firstTable,lastTable,permissions}`; null/null = todas as mesas. Retorna token de uso único. |
 | POST | `/sessions/:id/member` | Admin: `{revision,memberId,firstTable,lastTable,permissions}`; edita escopo e permissões sem trocar a credencial. |
@@ -33,3 +36,5 @@ Convites de árbitro têm 256 bits de entropia, validade de 2 h e uso único. Cr
 `permissions` é uma lista de valores distintos entre `result`, `correct`, `advance`, `review`, `reopen`, `generate`. Na criação, omitir a lista mantém `['result']`; `[]` concede consulta. Na edição, a lista e ambos os limites são obrigatórios. `review`, `reopen`, `generate` exigem `firstTable:null,lastTable:null`; `review`, `reopen`, `advance` só são aceitos para torneios individuais. As permissões são independentes: `correct` não autoriza lançamento inicial; `reopen` não autoriza correção. Correções exigem `confirm:true`; conferência protegida exige reabertura anterior com motivo. Decisão de avanço já registrada exige também `correct`. Todas as operações continuam limitadas à última rodada, com as verificações dos motores. O servidor nunca aceita permissões enviadas pelo árbitro para autorizar a própria operação.
 
 A alteração de permissões incrementa a revisão e grava os valores anterior e novo no histórico. É exclusiva do organizador, para convites pendentes ou credenciais ainda válidas; não renova nem reativa acessos. A migração acrescenta a coluna `permissions` com valor padrão `['result']` aos registros anteriores. Tokens e prazos não são modificados. Operações delegadas são auditadas com ID e nome do árbitro; a conferência individual também preserva essa autoria no retorno ao Core.
+
+Exportações não alteram o estado ou a revisão da sessão. CSV usa UTF-8 BOM, ponto e vírgula, decimal com vírgula e neutralização de fórmulas em campos textuais. O JSON contém a competição e cadastros vinculados, não tokens, histórico operacional completo do Host ou outras sessões. O retorno mantém o protocolo de transferência existente e exige sessão encerrada.

@@ -1,6 +1,6 @@
 # ♞ ChessKing Host
 
-**v0.2.1-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
+**v0.2.2-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
 
 Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessKing/). Nesta versão de desenvolvimento, importa uma competição individual ou coletiva, guarda a sessão em SQLite e disponibiliza um painel de administração local. Não substitui o Core; não usa Discloud, Supabase nem serviços externos.
 
@@ -9,13 +9,14 @@ Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessK
 - Importação de `ChessKingTransfer` v1 com validação SHA-256 do envio, usando exatamente os módulos do Core v3.1.1.
 - Sessões persistentes, revisão por sessão, gravação transacional, rejeição de envios duplicados ativos, histórico das operações e recuperação após reinício.
 - Painel do organizador: geração automática de rodadas, resultados da última rodada, decisões de avanço, conferência/reabertura individual e classificação resumida. Correções exigem confirmação; conferências existentes continuam protegidas.
+- Central de exportações sempre disponível: backup JSON do torneio, classificação CSV e resultados de todas as rodadas CSV, sem encerrar a sessão. O backup é uma cópia independente, não substitui automaticamente o torneio original nem contém o banco de sessões ou credenciais.
 - Encerramento e exportação do retorno JSON compatível com o Core. O retorno preserva a identidade original; o Core verifica o recibo e a revisão original. Não se altera o cadastro permanente.
 - Sessões colaborativas opcionais na LAN: convite individual de uso único (2 horas), nome/apelido, credencial revogável (24 horas) e todas as mesas ou intervalo. O padrão é lançar resultados pendentes; o organizador pode delegar correção, avanço, conferência, reabertura e geração de rodadas, além de editar permissões e mesas sem substituir a credencial.
 - Atualização automática por consulta a cada 3 segundos; classificação e mesas autorizadas no celular. Visualização separada com chave de leitura preservada. Não há WebSocket, QR Code ou fila de operações offline nesta versão.
 
 ## Executar no Windows — pacote portátil (x64)
 
-Baixe o artefato **ChessKing-Host-v0.2.1-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
+Baixe o artefato **ChessKing-Host-v0.2.2-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
 
 O banco permanece em `data/chessking-host.db` dentro da pasta do aplicativo. Para atualizar, pare o Host e preserve a pasta `data/` inteira; faça uma cópia de segurança. Não envie dados ao GitHub. O pacote não é assinado digitalmente e pode provocar avisos do Windows; baixe apenas do repositório confiável. A distribuição portátil é experimental.
 
@@ -38,7 +39,7 @@ npm test
 1. No Core v3.1.1, faça um backup completo e abra **Modo Avançado → Conectividade**. Selecione uma competição e use **Preparar envio**. Preserve o registro local de transferência no navegador original.
 2. No Host, selecione o JSON de envio e clique em **Importar e iniciar sessão**. Um JSON de backup comum não é aceito.
 3. Gere rodadas e registre resultados no Host. Não altere o torneio original no Core durante a sessão. Outros torneios do Core podem ser editados normalmente. O Host só edita a última rodada e não inclui todos os controles do Core.
-4. Encerre a sessão, mesmo que o torneio ainda esteja em andamento, e baixe o retorno. A sessão encerrada permanece no banco, sem reabertura nesta versão. Se precisar continuar no Host, incorpore o retorno ao Core e prepare um novo envio.
+4. Use a central de exportações no início do painel. Para retornar ao torneio original, encerre a sessão, mesmo que o torneio ainda esteja em andamento, e baixe o retorno. A sessão encerrada permanece no banco, sem reabertura nesta versão. Se precisar continuar no Host, incorpore o retorno ao Core e prepare um novo envio.
 5. No mesmo navegador em que preparou o envio, use **Importar retorno do Host**. Confira a prévia e confirme. O Core rejeita retorno incompatível ou alterações locais conflitantes. Não importe o payload interno do arquivo como backup completo.
 6. Exporte um backup completo atualizado do Core. Preserve os arquivos de envio e retorno até conferir a incorporação.
 
@@ -84,11 +85,12 @@ Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transa
 
 | Versão Host | Situação | Objetivo |
 |---|---|---|
+| 0.2.2-dev | Implementada | Exportações independentes e retorno destacado. |
 | 0.2.1-dev | Implementada | Permissões personalizadas, edição de escopo e correção/reabertura autorizadas. |
 | 0.2.0-dev | Implementada | Convites individuais, edição remota de resultados pendentes, escopo de mesas, revogação e autoria. |
 | 0.1.1-dev | Implementada no código | Lançador Windows portátil e compilação automatizada; validação Windows via CI. |
 | 0.1.0-dev | Implementada | Servidor, SQLite, transferência, painel local, interface do árbitro e visualização experimental. |
-| 0.2.2-dev | Planejada | Ocorrências e auditoria colaborativa. |
+| 0.2.3-dev | Proposta | Integração da experiência Core/Host; ocorrências e auditoria em etapa posterior. |
 | 0.3.x-dev | Planejada | Display em rede, atualização por eventos e rotação. |
 | 0.4.x-dev | Planejada | Reconexão, idempotência, revisão por partida, fila de operações, auditoria e recuperação. |
 | 0.5.0-dev | Planejada | Adaptação multiplataforma. |
