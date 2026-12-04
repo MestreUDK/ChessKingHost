@@ -64,3 +64,29 @@ test('HTTP: somente organizador pode modificar permissões; mudanças valem sem 
 test('eliminatórias: avanço delegado, correção independente e confirmação',async t=>{
  const {store}=await setup(t);const d=fixture();d.events[0].id='ko1';d.events[0].format='ko';const s=await store.importRequest(F.serialize(await F.createRequest(d,'individual','ko1')));store.command(s.id,0,{type:'generate'});const a=store.join(store.invite(s.id,1,1,1,['result','advance']).token,'Ana');let v=store.arbiterView(a.token);v=store.arbiterCommand(a.token,v.revision,cmd(v.games[0],1,'½-½'));const g=v.games[0],op={type:'advance',round:1,game:g.game,advance:g.advanceChoices[0].id};v=store.arbiterCommand(a.token,v.revision,op);assert(v.games[0].advance);assert.throws(()=>store.arbiterCommand(a.token,v.revision,{...op,advance:g.advanceChoices[1].id,confirm:true}),/não autorizada/);store.updateMember(s.id,v.revision,a.id,1,1,['advance','correct']);v=store.arbiterView(a.token);v=store.arbiterCommand(a.token,v.revision,{...op,advance:g.advanceChoices[1].id,confirm:true});assert.equal(v.games[0].advance,g.advanceChoices[1].name);
 });
+
+test('código curto: formato, normalização, escopo e uso único compartilhado com o link longo',async t=>{
+ const env=await setup(t),{store,id,file}=env;
+ const i=store.invite(id,1,1,1,['result']);assert.match(i.code,/^CK-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);assert(Date.parse(i.codeExpires)<Date.parse(i.expires));
+ const other=store.invite(id,2);assert.notEqual(other.code,i.code);assert(!JSON.stringify(store.get(id)).includes(i.code));assert(!JSON.stringify(store.list()).includes(i.code));
+ const db=new DatabaseSync(file);const raw=db.prepare('SELECT * FROM collaborators WHERE id=?').get(i.id);assert.equal(raw.code_hash.length,64);assert(!JSON.stringify(raw).includes(i.code));db.close();
+ env.restart();const m=env.store.join(i.code.toLowerCase().replace(/-(?=[^-]+$)/,''),'Ana');assert.equal(env.store.arbiterView(m.token).games.length,1);assert.throws(()=>env.store.join(i.token,'B'),/utilizado/);assert.throws(()=>env.store.join(i.code,'B'),/utilizado/);assert.throws(()=>env.store.arbiterView(i.code),/inválido/);
+ env.store.join(other.token,'Carlos');assert.throws(()=>env.store.join(other.code,'B'),/utilizado/);
+});
+test('código curto: expiração independente, revogação e fechamento',async t=>{
+ const {store,id,file}=await setup(t),a=store.invite(id,1),b=store.invite(id,2),c=store.invite(id,3);const db=new DatabaseSync(file);db.prepare('UPDATE collaborators SET code_expires=? WHERE id=?').run('2000-01-01T00:00:00.000Z',a.id);db.close();
+ assert.throws(()=>store.join(a.code,'Ana'),/expirado/);assert(store.join(a.token,'Ana').token);store.revoke(id,4,b.id);assert.throws(()=>store.join(b.code,'B'),/revogado/);store.close(id,5);assert.throws(()=>store.join(c.code,'C'),/revogado/);
+});
+test('migração v0.2.2 preserva convites longos pendentes e credenciais existentes',async t=>{
+ const env=await setup(t),{store,id,file}=env;const a=store.invite(id,1),b=store.invite(id,2),m=store.join(b.token,'Carlos');const db=new DatabaseSync(file);db.exec('DROP INDEX collab_code_hash; ALTER TABLE collaborators DROP COLUMN code_hash; ALTER TABLE collaborators DROP COLUMN code_expires;');db.close();env.restart();assert.equal(env.store.arbiterView(m.token).member.name,'Carlos');assert(env.store.join(a.token,'Ana').token);assert(env.store.invite(id,3).code);
+});
+test('HTTP: QR offline, código curto aceito e resposta do convite exclusiva do organizador',async t=>{
+ const {store,id}=await setup(t),a=createServer(store,{lanPort:8081}),b=createServer(store,{admin:false});await Promise.all([a,b].map(s=>new Promise(r=>s.listen(0,'127.0.0.1',r))));t.after(()=>Promise.all([a,b].map(s=>new Promise(r=>s.close(r)))));
+ const admin='http://127.0.0.1:'+a.address().port,lan='http://127.0.0.1:'+b.address().port,p='/api/v1/sessions/'+id,csrf=(await(await fetch(admin+'/api/v1/config')).json()).csrf;
+ const post=(base,path,data,headers={})=>fetch(base+path,{method:'POST',headers:{Origin:base,'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
+ assert.equal((await post(lan,p+'/invite',{revision:1})).status,403);const r=await(await post(admin,p+'/invite',{revision:1},{'X-ChessKing-CSRF':csrf})).json();assert(r.code);assert(Array.isArray(r.links));for(const l of r.links){assert.equal(l.url,l.base+'/arbiter#'+r.token);assert.deepEqual(l.matrix,require('../server/qr').matrix(l.url));assert(l.matrix.every(row=>row.length===l.matrix.length&&/^[01]+$/.test(row)));}
+ const join=await post(lan,'/api/v1/join',{token:r.code,name:'Ana'});assert.equal(join.status,201);assert.equal((await post(lan,'/api/v1/join',{token:r.token,name:'Outro'})).status,403);assert(!JSON.stringify(await(await fetch(admin+p)).json()).includes(r.code));
+});
+test('QR encoder: matriz quadrada com padrões de localização e URL ASCII longa',()=>{
+ const m=require('../server/qr').matrix('http://192.168.123.234:8081/arbiter#'+'a'.repeat(43));assert(m.length>=29);assert(m.every(r=>r.length===m.length&&/^[01]+$/.test(r)));assert.equal(m[0].slice(0,7),'1111111');assert.equal(m[1].slice(0,7),'1000001');assert.equal(m[0].slice(-7),'1111111');assert.equal(m.at(-1).slice(0,7),'1111111');
+});
