@@ -1,4 +1,4 @@
-# Contrato inicial — Host v0.2.2-dev
+# Contrato inicial — Host v0.2.3-dev
 
 O servidor local administra uma competição por sessão. Não implementa ainda o contrato remoto completo do Core. A API `/api/v1` usa JSON; todos os comandos do organizador exigem `Origin` exata e `X-ChessKing-CSRF` da configuração local. O painel escuta somente em `127.0.0.1`. A porta opcional LAN oferece leitura e operações autorizadas por árbitros, sem acesso remoto ao painel administrativo. Não há CORS.
 
@@ -16,10 +16,10 @@ O servidor local administra uma competição por sessão. Não implementa ainda 
 | GET | `/sessions/:id/standings` | Classificação CSV (admin) |
 | GET | `/sessions/:id/rounds` | Todas as rodadas CSV (admin) |
 | GET | `/sessions/:id/return` | JSON de retorno após fechamento |
-| POST | `/sessions/:id/invite` | Admin: `{revision,firstTable,lastTable,permissions}`; null/null = todas as mesas. Retorna token de uso único. |
+| POST | `/sessions/:id/invite` | Admin: `{revision,firstTable,lastTable,permissions}`; null/null = todas as mesas. Retorna `token`, `code`, `codeExpires`, `expires` e `links` (endereço, URL e matriz QR binária para cada interface IPv4). |
 | POST | `/sessions/:id/member` | Admin: `{revision,memberId,firstTable,lastTable,permissions}`; edita escopo e permissões sem trocar a credencial. |
 | POST | `/sessions/:id/revoke` | Admin: `{revision,memberId}` |
-| POST | `/join` | LAN: `{token,name}`; troca convite por credencial individual |
+| POST | `/join` | LAN: `{token,name}`; troca token longo ou código curto por credencial individual |
 | GET | `/arbiter` | LAN: projeção das mesas autorizadas, classificação e `member.permissions`, Bearer individual |
 | POST | `/arbiter/command` | LAN: `{revision,command}`; Bearer individual e Origin exata; comandos autorizados pela credencial |
 | GET | `/view` | LAN: `Authorization: Bearer <chave>`; projeção autorizada |
@@ -38,3 +38,9 @@ Convites de árbitro têm 256 bits de entropia, validade de 2 h e uso único. Cr
 A alteração de permissões incrementa a revisão e grava os valores anterior e novo no histórico. É exclusiva do organizador, para convites pendentes ou credenciais ainda válidas; não renova nem reativa acessos. A migração acrescenta a coluna `permissions` com valor padrão `['result']` aos registros anteriores. Tokens e prazos não são modificados. Operações delegadas são auditadas com ID e nome do árbitro; a conferência individual também preserva essa autoria no retorno ao Core.
 
 Exportações não alteram o estado ou a revisão da sessão. CSV usa UTF-8 BOM, ponto e vírgula, decimal com vírgula e neutralização de fórmulas em campos textuais. O JSON contém a competição e cadastros vinculados, não tokens, histórico operacional completo do Host ou outras sessões. O retorno mantém o protocolo de transferência existente e exige sessão encerrada.
+
+### Compartilhamento de convites (v0.2.3)
+
+O código curto `CK-XXXX-XXXX` usa 8 caracteres aleatórios do alfabeto Crockford de 32 símbolos (40 bits); aceita letras minúsculas e a omissão do hífen entre os grupos, mantendo `CK-`. Expira após 15 minutos, sem reduzir a validade de 2 horas do token longo. O servidor armazena somente seu SHA-256 com separação de domínio e índice único; os convites antigos continuam funcionando com o token longo. O ingresso por qualquer formato consome os dois na mesma transação. Revogação e fechamento invalidam ambos. O código não é credencial de operação: a credencial individual de 256 bits continua obrigatória. Os limites são 10 ingressos/min por IP e 30 tentativas/min globais para códigos com prefixo `CK-` (incluindo tentativas bem-sucedidas); contadores em memória reiniciam com o servidor. Use rede privada confiável; o código curto é menos resistente a adivinhação e a extração do banco do que o token longo.
+
+O QR Code contém a URL com token longo no fragmento (`/arbiter#...`), não o código curto. A matriz é calculada no servidor por biblioteca vendorizada, sem chamadas externas. O navegador desenha a matriz com margem de quatro módulos e permite baixar PNG. A API de listagem não expõe segredos nem QR; apenas a resposta administrativa de criação os fornece. O painel preserva essa resposta em memória da aba para convites pendentes, sem localStorage/sessionStorage. Ocultação é proteção visual, não criptografia. O endereço de ingresso não é secreto.

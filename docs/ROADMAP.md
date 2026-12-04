@@ -7,7 +7,8 @@ O Host tem versões próprias; o Core permanece na v3.1.1 nesta entrega. O Roadm
 2. **0.2.0-dev** — convites de edição de uso único, nome/apelido, credencial por colaborador, expiração, revogação e escopo de mesas. Lançamento remoto de resultados pendentes, consulta periódica e autoria.
 - **0.2.1-dev** — permissões granulares, edição de escopo/credenciais existentes, correção e reabertura delegadas e autoria.
 - **0.2.2-dev** — central de exportações, backup JSON e CSV, retorno destacado.
-- **0.2.3-dev (proposta)** — estudar integração do Core e Host em uma interface comum e criação direta de torneios no modo servidor; reorganizar as etapas de ocorrências e auditoria.
+- **0.2.3-dev** — compartilhamento de convites: ocultação por padrão, revelação/cópia sob demanda, QR Code offline e código alfanumérico curto, de uso único e validade reduzida.
+- **0.2.4-dev** — ocorrências e auditoria colaborativa: registro de incidentes, autoria, consulta e filtros do histórico; permissões específicas.
 3. **0.3.x-dev** — ChessKing Display em outro aparelho, notificações por eventos, rotação e acesso somente leitura.
 4. **0.4.x-dev** — operações idempotentes, revisão por partida, recuperação após desconexão, fila persistente, conflitos explícitos e auditoria de autores. Estudar HTTPS local.
 5. **0.5.0-dev** — abstrações de runtime, banco, rede e ciclo de vida para plataformas distintas.
@@ -19,6 +20,8 @@ ChessKing Live será desenvolvido depois, no Core, com possível Supabase Free. 
 
 A edição Android será uma distribuição do mesmo Host, no mesmo repositório e com protocolo compartilhado, não um segundo Core. A comunicação por hotspot depende da política de rede do aparelho; funcionamento em segundo plano e compatibilidade do runtime exigem validação real. Nenhum APK nesta etapa.
 
-## Direção proposta para integração
+## Integração posterior, após maturação do Host
 
-Preservar o Core estático no GitHub Pages (offline) e oferecer uma distribuição portátil que sirva a mesma interface localmente, com SQLite como fonte oficial no modo colaborativo. A interface deve criar e editar torneios diretamente no Host, via comandos autenticados; o modo local mantém o armazenamento existente. Não sincronizar automaticamente localStorage entre origens nem usar chamadas HTTP inseguras de uma página HTTPS. Importação e retorno manual permanecem para migração/recuperação. A união dos repositórios e a adaptação do provedor remoto requerem planejamento e testes; não fazem parte da v0.2.2-dev.
+Manter o repositório Host independente durante a maturação. Após a etapa 0.4.x, avaliar se a colaboração, Display, auditoria e recuperação estão suficientemente estáveis para migrar o motor do Host ao repositório principal; a decisão depende de testes reais e não exige que o Host esteja completamente finalizado. Os marcos seguintes (adaptação multiplataforma, Android e consolidação) permanecem previstos e podem continuar no repositório unificado se a migração já tiver ocorrido. Não arquivar o Host até validar a equivalência e a migração dos dados.
+
+Preservar o Core estático no GitHub Pages (offline) e oferecer uma distribuição portátil que sirva a mesma interface localmente, com SQLite como fonte oficial no modo colaborativo. A interface deve criar e editar torneios diretamente no Host, via comandos autenticados; o modo local mantém o armazenamento existente. Não sincronizar automaticamente localStorage entre origens nem usar chamadas HTTP inseguras de uma página HTTPS. Importação e retorno manual permanecem para migração/recuperação. A união dos repositórios e a adaptação do provedor remoto requerem planejamento e testes; não fazem parte da v0.2.3-dev.
