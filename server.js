@@ -6,7 +6,7 @@ function parseArgs(args){const c={port:8080,lan:false,lanPort:8081,data:path.joi
 async function main(){const c=parseArgs(process.argv.slice(2));fs.mkdirSync(c.data,{recursive:true});const store=openStore(path.join(c.data,'chessking-host.db'));const admin=createServer(store,{lanPort:c.lan?c.lanPort:null});const servers=[admin];if(c.lan)servers.push(createServer(store,{admin:false}));
  const stop=()=>{for(const s of servers)s.close();store.stop();};
  try{await Promise.all(servers.map((s,i)=>new Promise((resolve,reject)=>{s.once('error',reject);s.listen(i?c.lanPort:c.port,i?'0.0.0.0':'127.0.0.1',resolve);})));}catch(e){stop();throw e;}
- console.log(`♞ ChessKing Host v0.2.0-dev | Core 3.1.1\nOrganizador: http://127.0.0.1:${c.port}\nBanco: ${c.data}`);if(c.lan){console.log('Colaboração e visualização (rede privada, HTTP sem criptografia):');for(const ip of ips())console.log(`  http://${ip}:${c.lanPort}`);}else console.log('Rede local desabilitada. Use --lan para testar a colaboração.');
+ console.log(`♞ ChessKing Host v0.2.1-dev | Core 3.1.1\nOrganizador: http://127.0.0.1:${c.port}\nBanco: ${c.data}`);if(c.lan){console.log('Colaboração e visualização (rede privada, HTTP sem criptografia):');for(const ip of ips())console.log(`  http://${ip}:${c.lanPort}`);}else console.log('Rede local desabilitada. Use --lan para testar a colaboração.');
  let stopping=false;function shutdown(){if(stopping)return;stopping=true;Promise.all(servers.map(s=>new Promise(resolve=>s.close(resolve)))).then(()=>{store.stop();process.exitCode=0;});}process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});module.exports={parseArgs};

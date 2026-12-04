@@ -24,7 +24,7 @@ function apply(payload,kind,cmd,actor="Organizador (Host)"){
   }else{requireThat(op==='result'&&Number.isInteger(cmd.board)&&cmd.board>=0,'Tabuleiro inválido.');const g=r.matches[cmd.game]?.boards[cmd.board];requireThat(g&&T.RESULTS.includes(cmd.result),'Resultado ou tabuleiro inválido.');if(g.result&&g.result!==cmd.result)requireThat(cmd.confirm===true,'Confirme a correção do resultado.');g.result=cmd.result;}
  }else if(op==='review'||op==='reopen'){
   requireThat(individual&&r&&cmd.round===r.no,'Conferência indisponível.');
-  if(op==='review'){requireThat(!A.reviewed(t,r),'Rodada já conferida.');A.review(t,r,'Organizador (Host)','Conferência no ChessKing Host.');}
+  if(op==='review'){requireThat(!A.reviewed(t,r),'Rodada já conferida.');A.review(t,r,actor,'Conferência no ChessKing Host.');}
   else A.reopen(t,r,cmd.reason);
  }else throw Error('Operação não implementada.');
  if(individual){A.diff(t,before);A.log(t,'Conectividade','Operação no Host: '+op,t.rounds.at(-1)?.no??null);A.get(t).operator=originalOperator;}

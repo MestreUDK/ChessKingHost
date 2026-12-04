@@ -17,3 +17,50 @@ test('HTTP real: convite, dois clientes, origens, escopo, bloqueio administrativ
  const url=(base,p)=>base+'/api/v1'+p,conf=await(await fetch(url(admin,'/config'))).json(),post=(base,p,data,extra={})=>fetch(url(base,p),{method:'POST',headers:{Origin:base,'Content-Type':'application/json',...extra},body:JSON.stringify(data)});
  const h={'X-ChessKing-CSRF':conf.csrf},p='/sessions/'+id;let r=await post(admin,p+'/invite',{revision:1,firstTable:1,lastTable:1},h);assert.equal(r.status,200);const i=await r.json();assert.equal((await post(lan,'/join',{token:i.token,name:'Ana'},{Origin:'http://evil.test'})).status,403);r=await post(lan,'/join',{token:i.token,name:'Ana'});assert.equal(r.status,201);const m=await r.json(),auth={Authorization:'Bearer '+m.token};assert.equal((await post(lan,'/join',{token:i.token,name:'Outra'})).status,403);r=await fetch(url(lan,'/arbiter'),{headers:auth});assert.equal(r.status,200);const v=await r.json();assert.equal(v.games.length,1);assert.equal((await post(lan,'/arbiter/command',{revision:v.revision,command:cmd(v.games[0])},{...auth,Origin:'http://evil.test'})).status,403);assert.equal((await post(lan,p+'/command',{revision:v.revision,command:{type:'generate'}},auth)).status,403);assert.equal((await post(lan,'/arbiter/command',{revision:v.revision,command:cmd(v.games[0])},auth)).status,200);assert.equal(store.get(id).games[0].result,'1-0');assert.equal((await fetch(url(lan,'/config'),{headers:auth})).status,403);assert.equal((await fetch(lan+'/arbiter')).status,200);assert.equal((await fetch(lan+'/app.js')).status,403);assert.equal((await fetch(admin+'/arbiter')).status,404);assert.equal((await post(admin,p+'/revoke',{revision:store.get(id).revision,memberId:m.id},h)).status,200);assert.equal((await fetch(url(lan,'/arbiter'),{headers:auth})).status,403);for(let j=0;j<8;j++)assert.equal((await post(lan,'/join',{token:'bad',name:'X'})).status,403);assert.equal((await post(lan,'/join',{token:'bad',name:'X'})).status,429);});
 test('migração do banco anterior conserva sessões e histórico',async t=>{const env=await setup(t),{id,file}=env;const db=new DatabaseSync(file);db.exec('DROP TABLE collaborators; ALTER TABLE audit DROP COLUMN actor; ALTER TABLE audit DROP COLUMN actor_id; ALTER TABLE audit DROP COLUMN detail;');db.close();env.restart();assert.equal(env.store.get(id).round,1);assert.equal(env.store.get(id).audit.length,2);assert.equal(env.store.get(id).audit[0].actor,'Organizador (Host)');assert.equal(env.store.get(id).members.length,0);assert(join(env.store,id).member.token);});
+
+test('permissões personalizadas: conferência e reabertura explícitas, correção protegida e autoria no Core',async t=>{
+ const {store,id,data,request}=await setup(t);const i=store.invite(id,1,null,null,['result','correct','review','reopen','generate']);const a=store.join(i.token,'Árbitra Ana');let v=store.arbiterView(a.token);
+ assert.deepEqual(v.member.permissions,['result','correct','review','reopen','generate']);
+ assert.throws(()=>store.arbiterCommand(a.token,v.revision,{type:'review',round:1}),/Conclua/);
+ for(const g of v.games)v=store.arbiterCommand(a.token,v.revision,cmd(g));
+ v=store.arbiterCommand(a.token,v.revision,{type:'review',round:1});assert(v.reviewed);
+ assert.throws(()=>store.arbiterCommand(a.token,v.revision,{...cmd(v.games[0],1,'0-1'),confirm:true}),/protegida/);
+ assert.throws(()=>store.arbiterCommand(a.token,v.revision,{type:'reopen',round:1,reason:''}),/motivo/);
+ v=store.arbiterCommand(a.token,v.revision,{type:'reopen',round:1,reason:'Resultado anotado incorretamente'});assert(!v.reviewed);
+ assert.throws(()=>store.arbiterCommand(a.token,v.revision,cmd(v.games[0],1,'0-1')),/Confirme/);
+ v=store.arbiterCommand(a.token,v.revision,{...cmd(v.games[0],1,'0-1'),confirm:true});assert.equal(v.games[0].result,'0-1');
+ v=store.arbiterCommand(a.token,v.revision,{type:'review',round:1});assert(v.reviewed);
+ v=store.arbiterCommand(a.token,v.revision,{type:'generate'});assert.equal(v.round,2);
+ const s=store.get(id);assert(s.audit.some(x=>x.action==='arbiter-reopen'&&x.actorId===a.id&&x.detail.includes('incorretamente')));store.close(id,s.revision);
+ const ret=F.parse(await store.exportReturn(id)),plan=await F.planReturn(data,ret,F.receipt(request));assert.equal(plan.db.events[0].rounds[0].games[0].result,'0-1');assert.match(plan.db.events[0].arbitration.reviews[1].operator,/Árbitra Ana/);
+});
+
+test('gestão de acesso: editar convite pendente e credencial ativa, negar comando desatualizado, preservar token e revogação',async t=>{
+ const env=await setup(t),{store,id}=env;const i=store.invite(id,1,1,1,[]);assert.throws(()=>store.updateMember(id,2,i.id,1,1,['review']),/todas as mesas/);
+ store.updateMember(id,2,i.id,1,2,['result']);const a=store.join(i.token,'Ana');let v=store.arbiterView(a.token);assert.equal(v.games.length,2);
+ store.updateMember(id,v.revision,a.id,2,2,[]);assert.throws(()=>store.arbiterCommand(a.token,v.revision,cmd(v.games[0])),/desatualizada/);v=store.arbiterView(a.token);assert.equal(v.games.length,1);assert.deepEqual(v.member.permissions,[]);
+ assert.throws(()=>store.arbiterCommand(a.token,v.revision,cmd(v.games[0])),/não autorizada/);
+ store.updateMember(id,v.revision,a.id,2,2,['correct']);v=store.arbiterView(a.token);assert.throws(()=>store.arbiterCommand(a.token,v.revision,cmd(v.games[0])),/não autorizada/);
+ store.command(id,v.revision,cmd(v.games[0]));v=store.arbiterView(a.token);v=store.arbiterCommand(a.token,v.revision,{...cmd(v.games[0],1,'0-1'),confirm:true});assert.equal(v.games[0].result,'0-1');
+ env.restart();v=env.store.arbiterView(a.token);assert.deepEqual(v.member.permissions,['correct']);assert.equal(v.member.firstTable,2);env.store.revoke(id,v.revision,a.id);assert.throws(()=>env.store.updateMember(id,v.revision+1,a.id,null,null,['result']),/não encontrado/);
+});
+
+test('validação de privilégios, escopo global, competições coletivas e migração de credenciais v0.2.0',async t=>{
+ const env=await setup(t),{store,id,file}=env;for(const bad of [null,'result',['admin'],['result','result']])assert.throws(()=>store.invite(id,1,null,null,bad),/Permissões inválidas/);
+ assert.throws(()=>store.invite(id,1,1,2,['generate']),/todas as mesas/);
+ const a=join(store,id).member;const db=new DatabaseSync(file);db.exec('ALTER TABLE collaborators DROP COLUMN permissions');db.close();env.restart();assert.deepEqual(env.store.arbiterView(a.token).member.permissions,['result']);assert.equal(env.store.get(id).members[0].status,'joined');
+ const team=await setup(t,'team');assert.throws(()=>team.store.invite(team.id,1,null,null,['review']),/individuais/);assert.throws(()=>team.store.invite(team.id,1,null,null,['advance']),/individuais/);
+ const m=team.store.join(team.store.invite(team.id,1,1,1,['result','correct']).token,'Equipe').token;let v=team.store.arbiterView(m);v=team.store.arbiterCommand(m,v.revision,cmd(v.games[0]));v=team.store.arbiterCommand(m,v.revision,{...cmd(v.games[0],1,'0-1'),confirm:true});assert.equal(v.games[0].result,'0-1');
+});
+
+test('HTTP: somente organizador pode modificar permissões; mudanças valem sem novo ingresso',async t=>{
+ const {store,id}=await setup(t),a=createServer(store,{lanPort:8081}),b=createServer(store,{admin:false});await Promise.all([a,b].map(s=>new Promise(r=>s.listen(0,'127.0.0.1',r))));t.after(()=>Promise.all([a,b].map(s=>new Promise(r=>s.close(r)))));
+ const admin='http://127.0.0.1:'+a.address().port,lan='http://127.0.0.1:'+b.address().port,p='/api/v1/sessions/'+id,csrf=(await(await fetch(admin+'/api/v1/config')).json()).csrf;
+ const post=(base,path,data,headers={})=>fetch(base+path,{method:'POST',headers:{Origin:base,'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
+ const h={'X-ChessKing-CSRF':csrf};const i=await(await post(admin,p+'/invite',{revision:1,firstTable:null,lastTable:null,permissions:[]},h)).json();const m=await(await post(lan,'/api/v1/join',{token:i.token,name:'Ana'})).json();const auth={Authorization:'Bearer '+m.token};const v=await(await fetch(lan+'/api/v1/arbiter',{headers:auth})).json();const data={revision:v.revision,memberId:m.id,firstTable:null,lastTable:null,permissions:['result']};
+ assert.equal((await post(lan,p+'/member',data,auth)).status,403);assert.equal((await post(admin,p+'/member',data)).status,403);assert.equal((await post(admin,p+'/member',data,h)).status,200);const next=await(await fetch(lan+'/api/v1/arbiter',{headers:auth})).json();assert.deepEqual(next.member.permissions,['result']);assert.equal((await post(lan,'/api/v1/arbiter/command',{revision:next.revision,command:cmd(next.games[0])},auth)).status,200);
+});
+
+test('eliminatórias: avanço delegado, correção independente e confirmação',async t=>{
+ const {store}=await setup(t);const d=fixture();d.events[0].id='ko1';d.events[0].format='ko';const s=await store.importRequest(F.serialize(await F.createRequest(d,'individual','ko1')));store.command(s.id,0,{type:'generate'});const a=store.join(store.invite(s.id,1,1,1,['result','advance']).token,'Ana');let v=store.arbiterView(a.token);v=store.arbiterCommand(a.token,v.revision,cmd(v.games[0],1,'½-½'));const g=v.games[0],op={type:'advance',round:1,game:g.game,advance:g.advanceChoices[0].id};v=store.arbiterCommand(a.token,v.revision,op);assert(v.games[0].advance);assert.throws(()=>store.arbiterCommand(a.token,v.revision,{...op,advance:g.advanceChoices[1].id,confirm:true}),/não autorizada/);store.updateMember(s.id,v.revision,a.id,1,1,['advance','correct']);v=store.arbiterView(a.token);v=store.arbiterCommand(a.token,v.revision,{...op,advance:g.advanceChoices[1].id,confirm:true});assert.equal(v.games[0].advance,g.advanceChoices[1].name);
+});

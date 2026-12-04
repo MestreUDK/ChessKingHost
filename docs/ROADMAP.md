@@ -5,9 +5,15 @@ O Host tem versões próprias; o Core permanece na v3.1.1 nesta entrega. O Roadm
 1. **0.1.0-dev** — servidor local, banco SQLite, transferência manual, painel local e leitura experimental. Sem arbitragem remota.
 - **0.1.1-dev** — distribuição portátil antecipada: lançador Windows, runtime Node 22 incluído e workflow de build/testes.
 2. **0.2.0-dev** — convites de edição de uso único, nome/apelido, credencial por colaborador, expiração, revogação e escopo de mesas. Lançamento remoto de resultados pendentes, consulta periódica e autoria.
-- **0.2.1–0.2.2-dev** — permissões granulares, gestão de árbitros e ocorrências colaborativas.
+- **0.2.1-dev** — permissões granulares, edição de escopo/credenciais existentes, correção e reabertura delegadas e autoria.
+- **0.2.2-dev** — ocorrências e auditoria colaborativa.
 3. **0.3.x-dev** — ChessKing Display em outro aparelho, notificações por eventos, rotação e acesso somente leitura.
 4. **0.4.x-dev** — operações idempotentes, revisão por partida, recuperação após desconexão, fila persistente, conflitos explícitos e auditoria de autores. Estudar HTTPS local.
-5. **1.0.0** — testes reais Windows/Android, consolidação da distribuição portátil, segurança e documentação consolidada.
+5. **0.5.0-dev** — abstrações de runtime, banco, rede e ciclo de vida para plataformas distintas.
+6. **0.6.0-dev** — APK Android experimental: servidor local, SQLite, interface do anfitrião, serviço em primeiro plano e compilação automatizada. Investigar compatibilidade do Node/SQLite no Android ou adaptador nativo; sem dependência obrigatória de Termux.
+7. **0.7.0-dev** — testes cruzados Windows/Android, hotspot, rede sem internet, permissões, suspensão e recuperação.
+8. **1.0.0** — testes reais Windows/Android, consolidação da distribuição portátil, segurança e documentação consolidada.
 
 ChessKing Live será desenvolvido depois, no Core, com possível Supabase Free. Health check de disponibilidade via GitHub Actions é proposta futura, sem garantia de impedir a pausa. Meta: nenhuma RAM adicional na Discloud e nenhum custo recorrente obrigatório. Não publicar o Host diretamente na internet.
+
+A edição Android será uma distribuição do mesmo Host, no mesmo repositório e com protocolo compartilhado, não um segundo Core. A comunicação por hotspot depende da política de rede do aparelho; funcionamento em segundo plano e compatibilidade do runtime exigem validação real. Nenhum APK nesta etapa.
