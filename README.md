@@ -1,6 +1,6 @@
 # ♞ ChessKing Host
 
-**v0.2.2-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
+**v0.2.3-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
 
 Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessKing/). Nesta versão de desenvolvimento, importa uma competição individual ou coletiva, guarda a sessão em SQLite e disponibiliza um painel de administração local. Não substitui o Core; não usa Discloud, Supabase nem serviços externos.
 
@@ -16,7 +16,7 @@ Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessK
 
 ## Executar no Windows — pacote portátil (x64)
 
-Baixe o artefato **ChessKing-Host-v0.2.2-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
+Baixe o artefato **ChessKing-Host-v0.2.3-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
 
 O banco permanece em `data/chessking-host.db` dentro da pasta do aplicativo. Para atualizar, pare o Host e preserve a pasta `data/` inteira; faça uma cópia de segurança. Não envie dados ao GitHub. O pacote não é assinado digitalmente e pode provocar avisos do Windows; baixe apenas do repositório confiável. A distribuição portátil é experimental.
 
@@ -46,8 +46,8 @@ npm test
 ## Arbitragem em outro dispositivo
 
 1. Inicie no modo 2 (`--lan`), em uma rede privada confiável, e importe um torneio fictício. Gere a rodada no painel local.
-2. Em **Sessão colaborativa**, escolha **Criar convite — todas as mesas** ou **intervalo de mesas** e marque as permissões desejadas. Envie o link individual ao árbitro ou forneça a chave e o endereço `http://IP-DO-HOST:8081/arbiter`. Não compartilhe publicamente.
-3. No celular conectado à mesma rede, abra o link, informe seu nome/apelido e ingresse. Cada convite serve para um ingresso. O nome não é a credencial; homônimos têm IDs diferentes.
+2. Em **Sessão colaborativa**, escolha **Criar convite — todas as mesas** ou **intervalo de mesas** e marque as permissões desejadas. O painel de compartilhamento oculta as credenciais por padrão. Use Mostrar, Copiar ou Exibir QR Code (gerado localmente; pode baixar PNG). Também é possível fornecer o endereço `http://IP-DO-HOST:8081/arbiter` e o código curto, por exemplo `CK-7K3M-9T2H`, válido por 15 minutos. Use o endereço correspondente à rede do árbitro. Não compartilhe publicamente.
+3. No celular conectado à mesma rede, abra o link, informe seu nome/apelido e ingresse. O código curto pode ser digitado com letras minúsculas e sem o hífen entre os grupos. Link, QR Code e código curto representam o mesmo convite: o primeiro ingresso invalida todos os formatos. O link longo continua válido por duas horas se o código curto expirar. O nome não é a credencial; homônimos têm IDs diferentes.
 4. Na lista de mesas autorizadas, escolha o resultado e pressione **Salvar**. Aguarde a confirmação do Host. O organizador verá o resultado em até aproximadamente três segundos em condições normais; seleções ainda não salvas podem adiar a atualização visual. Se houver conflito de revisão, confira a informação atual e selecione novamente. Mesmo mesas distintas podem entrar em conflito nesta versão (revisão global).
 5. O organizador pode editar as permissões e mesas de convites pendentes ou árbitros autorizados (sem novo ingresso), ou revogar o acesso. Os convites expiram em duas horas e as credenciais em 24 horas. Recarregar a mesma aba preserva a credencial quando o navegador permite sessionStorage; fechar a aba pode exigir novo convite. O status Autorizado não significa conexão online. Ao encerrar a sessão, todas as credenciais são revogadas.
 
@@ -72,7 +72,7 @@ Conferir, reabrir e gerar exigem autorização para todas as mesas; conferir, re
 
 ## Armazenamento
 
-Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transações e WAL. A confirmação é enviada após a gravação. Não copie apenas o arquivo `.db` enquanto o Host estiver rodando: encerre antes de copiar a pasta `data/` inteira. O histórico no painel mostra até 100 operações recentes; o banco conserva as operações registradas. O histórico individual com o nome e identificador abreviado do árbitro também é preservado no JSON de retorno; o histórico separado do Host (incluindo autoria dos resultados coletivos) não é exportado como parte do backup do Core. O banco não é criptografado em repouso. A migração SQLite acrescenta tabelas/colunas sem excluir sessões. Convites e credenciais da v0.2.0 conservam apenas a permissão de lançamento de resultados pendentes. As chaves de convite e acesso são armazenadas como hashes. Limites por IP reduzem tentativas repetidas, mas não constituem proteção completa contra ataques na LAN. Não armazene credenciais no repositório. Não há exclusão automática ou limpeza de sessões nesta versão.
+Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transações e WAL. A confirmação é enviada após a gravação. Não copie apenas o arquivo `.db` enquanto o Host estiver rodando: encerre antes de copiar a pasta `data/` inteira. O histórico no painel mostra até 100 operações recentes; o banco conserva as operações registradas. O histórico individual com o nome e identificador abreviado do árbitro também é preservado no JSON de retorno; o histórico separado do Host (incluindo autoria dos resultados coletivos) não é exportado como parte do backup do Core. O banco não é criptografado em repouso. A migração SQLite acrescenta tabelas/colunas sem excluir sessões. Convites e credenciais da v0.2.0 conservam apenas a permissão de lançamento de resultados pendentes. As chaves de convite, códigos curtos e acessos são armazenados como hashes; o painel só conserva as credenciais recém-criadas em memória da aba enquanto o convite está pendente. Recarregar/fechar a página perde essa cópia (revogue e crie outro convite se necessário). O código curto tem 40 bits aleatórios, menor entropia que o link completo; use apenas na rede privada, com validade de 15 minutos. Limites por IP e global para códigos curtos reduzem tentativas repetidas, mas não constituem proteção completa contra ataques na LAN. Não armazene credenciais no repositório. Não há exclusão automática ou limpeza de sessões nesta versão.
 
 ## Estrutura
 
@@ -85,12 +85,13 @@ Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transa
 
 | Versão Host | Situação | Objetivo |
 |---|---|---|
+| 0.2.3-dev | Implementada | Convites ocultos, QR Code offline e código curto. |
 | 0.2.2-dev | Implementada | Exportações independentes e retorno destacado. |
 | 0.2.1-dev | Implementada | Permissões personalizadas, edição de escopo e correção/reabertura autorizadas. |
 | 0.2.0-dev | Implementada | Convites individuais, edição remota de resultados pendentes, escopo de mesas, revogação e autoria. |
 | 0.1.1-dev | Implementada no código | Lançador Windows portátil e compilação automatizada; validação Windows via CI. |
 | 0.1.0-dev | Implementada | Servidor, SQLite, transferência, painel local, interface do árbitro e visualização experimental. |
-| 0.2.3-dev | Proposta | Integração da experiência Core/Host; ocorrências e auditoria em etapa posterior. |
+| 0.2.4-dev | Planejada | Ocorrências e auditoria colaborativa. |
 | 0.3.x-dev | Planejada | Display em rede, atualização por eventos e rotação. |
 | 0.4.x-dev | Planejada | Reconexão, idempotência, revisão por partida, fila de operações, auditoria e recuperação. |
 | 0.5.0-dev | Planejada | Adaptação multiplataforma. |
@@ -98,4 +99,4 @@ Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transa
 | 0.7.0-dev | Planejada | Integração e testes em Windows/Android. |
 | 1.0.0 | Planejada | Consolidação após testes reais. |
 
-Não há integração Live/Supabase nesta etapa. A numeração independente do Host não altera a versão do Core. Não use esta versão experimental como única fonte de dados em campeonatos reais; mantenha backups. O motor não possui homologação FIDE.
+O Host permanece separado enquanto amadurece; após a etapa 0.4.x, avaliar migração para o Core e interface única, preservando os marcos Desktop e Android. Não há integração Live/Supabase nesta etapa. A numeração independente do Host não altera a versão do Core. Não use esta versão experimental como única fonte de dados em campeonatos reais; mantenha backups. O motor não possui homologação FIDE.
