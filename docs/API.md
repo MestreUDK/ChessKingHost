@@ -1,4 +1,4 @@
-# Contrato inicial — Host v0.2.4-dev
+# Contrato inicial — Host v0.3.0-dev
 
 O servidor local administra uma competição por sessão. Não implementa ainda o contrato remoto completo do Core. A API `/api/v1` usa JSON; todos os comandos do organizador exigem `Origin` exata e `X-ChessKing-CSRF` da configuração local. O painel escuta somente em `127.0.0.1`. A porta opcional LAN oferece leitura e operações autorizadas por árbitros, sem acesso remoto ao painel administrativo. Não há CORS.
 
@@ -11,7 +11,7 @@ O servidor local administra uma competição por sessão. Não implementa ainda 
 | GET | `/sessions/:id` | Projeção, ocorrências individuais e 100 registros recentes (admin) |
 | GET | `/sessions/:id/audit` | Histórico paginado (admin), filtros `action`, `q`, `before` opcionais |
 | POST | `/sessions/:id/command` | `{revision,command}` |
-| POST | `/sessions/:id/viewer` | `{revision,enabled}`; devolve chave em texto uma vez |
+| POST | `/sessions/:id/viewer` | `{revision,enabled}`; devolve chave, código e links/QR uma vez |
 | POST | `/sessions/:id/close` | `{revision}`; fecha sessão e revoga todos os acessos |
 | GET | `/sessions/:id/backup` | Backup JSON v10 da competição (admin, ativa ou encerrada) |
 | GET | `/sessions/:id/standings` | Classificação CSV (admin) |
@@ -23,7 +23,8 @@ O servidor local administra uma competição por sessão. Não implementa ainda 
 | POST | `/join` | LAN: `{token,name}`; troca token longo ou código curto por credencial individual |
 | GET | `/arbiter` | LAN: projeção das mesas autorizadas, classificação e `member.permissions`, Bearer individual |
 | POST | `/arbiter/command` | LAN: `{revision,command}`; Bearer individual e Origin exata; comandos autorizados pela credencial |
-| GET | `/view` | LAN: `Authorization: Bearer <chave>`; projeção autorizada |
+| GET | `/view` | LAN: `Authorization: Bearer <chave ou credencial de leitura>`; projeção autorizada |
+| POST | `/view/join` | LAN: `{code}`; retorna `{token,expires}` para leitura, sem nome |
 
 Comandos iniciais: `generate`, `result` (`round`, `game`, `board` para equipes, `result`, `confirm`), `advance` (`round`, `game`, `advance`, `confirm`), `review` (`round`), `reopen` (`round`, `reason`). Índices `game` e `board` começam em zero; não são IDs estáveis para colaboração futura. Somente última rodada, sem exclusão de rodada/partida ou edição de participantes. O servidor valida o payload com o módulo de transferência e os motores da v3.1.1; a sessão tem revisão global, não por partida. Uma revisão divergente retorna HTTP 409; não há fila ou reenvio automático de comandos. Importação do mesmo envio é idempotente, mas a futura API colaborativa exigirá IDs de operação e revisões de partida. A consulta a cada 3 segundos atualiza o painel e os clientes; não há WebSocket/SSE nesta etapa.
 
@@ -52,3 +53,10 @@ O QR Code contém a URL com token longo no fragmento (`/arbiter#...`), não o c�
 Novos comandos `incident` (`category`: result, conduct, absence, pairing, appeal ou other; `round`: inteiro de rodada existente ou null para geral; `description`: texto de 1–1.000 caracteres) e `resolveIncident` (`id`, `reopen`: booleano, `resolution`: texto obrigatório de até 1.000 caracteres). Ambos exclusivos de torneios individuais. Não alteram partidas nem invalidam conferência válida. O servidor cria o identificador da ocorrência e utiliza o módulo de arbitragem fixado na v3.1.1; o retorno preserva as ocorrências. As permissões `incident` e `resolveIncident` exigem escopo todas as mesas, são independentes e permitem consulta das ocorrências; sem elas, o campo `incidents` não é enviado aos árbitros. Espectadores nunca recebem ocorrências nem auditoria. O administrador pode consultar ocorrências da sessão encerrada, mas não alterá-las.
 
 `GET /sessions/:id/audit?action=arbiter-incident&q=Ana&before=123` é exclusivo da administração local. `before` é cursor inteiro positivo, exclusivo; omitir para a página mais recente. `action` é identificador exato, `q` busca por substring nos campos de autoria, ação e detalhe (SQLite lower, sem normalização completa de acentos). Resposta `{rows,nextBefore,actions}` com até 100 registros ordenados do mais recente, cursor nulo quando não há mais e ações disponíveis. A auditoria grava detalhes dos novos comandos de administrador e árbitro; registros antigos não são reescritos. Nenhum token é incluído deliberadamente; não coloque credenciais ou dados sensíveis na descrição de ocorrências.
+
+## Display e credenciais compartilhadas (0.3.0-dev)
+
+- `POST /sessions/:id/viewer` administrativo retorna `{token,code,codeExpires,generation,session,links}`. `links[]` contém `base`, `url` (`/#<token>`), `display` (`/display#<token>`), `matrix` e `displayMatrix` (matrizes QR de strings binárias). Ao desabilitar, credenciais e geração são nulas e links vazio. `viewerGeneration` é identificador não secreto para invalidar a cópia do painel; `viewerCodeExpires` é a validade do código. Não aparecem na projeção LAN.
+- `POST /view/join`: origem HTTP igual ao Host, corpo JSON, código `CK-V-XXXX-XXXX` (alfabeto de 32 caracteres, caixa ignorada, hífen interno opcional). Código reutilizável por duas horas; cada ingresso emite token aleatório de 256 bits válido por 24h. Limites 20/min por IP, 120/min globais, 512 tokens não expirados por sessão. Credenciais persistidas somente como hashes. Rotas de árbitro não aceitam token de leitura.
+- `GET /view`: aceita chave compartilhada legada de 32 caracteres ou token de leitura de 43 caracteres. Projeção da última rodada e classificação sem opções de avanço, registros internos, colaboradores ou cadastro. A revogação/rotação/encerramento remove os acessos derivados em transação. A sessão ativa continua sendo exigida.
+- `GET /display` (LAN) entrega a interface de visualização com telão selecionado. Consulta a cada três segundos, rotação e paginação locais. Sem SSE nesta versão.

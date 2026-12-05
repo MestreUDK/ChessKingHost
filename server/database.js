@@ -12,6 +12,8 @@ const shortPattern=/^CK-[0-9A-HJKMNP-TV-Z]{4}-?[0-9A-HJKMNP-TV-Z]{4}$/i;
 const normalizeCode=s=>typeof s==='string'&&shortPattern.test(s.trim())?'CK-'+s.trim().toUpperCase().slice(3).replace('-',''):null;
 const codeHash=s=>hash('short-invite:'+s);
 const newCode=()=>{const raw=Array.from(randomBytes(8),b=>alphabet[b&31]).join('');return 'CK-'+raw.slice(0,4)+'-'+raw.slice(4);};
+const viewerCode=s=>typeof s==='string'&&/^CK-V-[0-9A-HJKMNP-TV-Z]{4}-?[0-9A-HJKMNP-TV-Z]{4}$/i.test(s.trim())?'CK-V-'+s.trim().toUpperCase().slice(5).replace('-',''):null;
+const viewerCodeHash=s=>hash('viewer-code:'+s);
 const secret=()=>randomBytes(32).toString('base64url');
 const deadline=hours=>new Date(Date.now()+hours*3600000).toISOString();
 class HostError extends Error{constructor(message,status=400){super(message);this.status=status;}}
@@ -30,13 +32,18 @@ function openStore(filename){
  if(!collabColumns.includes('code_hash'))db.exec('ALTER TABLE collaborators ADD COLUMN code_hash TEXT');
  if(!collabColumns.includes('code_expires'))db.exec('ALTER TABLE collaborators ADD COLUMN code_expires TEXT');
  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS collab_code_hash ON collaborators(code_hash) WHERE code_hash IS NOT NULL');
+ const sessionColumns=db.prepare('PRAGMA table_info(sessions)').all().map(c=>c.name);
+ for(const c of ['viewer_code_hash','viewer_code_expires','viewer_generation'])if(!sessionColumns.includes(c))db.exec('ALTER TABLE sessions ADD COLUMN '+c+' TEXT');
+ db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS viewer_code_idx ON sessions(viewer_code_hash) WHERE viewer_code_hash IS NOT NULL;
+ CREATE TABLE IF NOT EXISTS viewer_access(token_hash TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id),expires TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS viewer_access_session ON viewer_access(session_id);`);
  const columns=db.prepare('PRAGMA table_info(audit)').all().map(c=>c.name);
  if(!columns.includes('actor'))db.exec("ALTER TABLE audit ADD COLUMN actor TEXT NOT NULL DEFAULT 'Organizador (Host)'");
  if(!columns.includes('actor_id'))db.exec('ALTER TABLE audit ADD COLUMN actor_id TEXT');
  if(!columns.includes('detail'))db.exec('ALTER TABLE audit ADD COLUMN detail TEXT');
  const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v;}catch(e){db.exec('ROLLBACK');throw e;}};
  function get(id){const s=db.prepare('SELECT * FROM sessions WHERE id=?').get(id);if(!s)throw new HostError('Sessão não encontrada.',404);return s;}
- function summary(s){const p=projection(JSON.parse(s.payload),s.kind);return {id:s.id,revision:s.revision,state:s.state,created:s.created,updated:s.updated,viewer:!!s.viewer_hash,...p};}
+ function summary(s){const p=projection(JSON.parse(s.payload),s.kind);return {id:s.id,revision:s.revision,state:s.state,created:s.created,updated:s.updated,viewer:!!s.viewer_hash,viewerGeneration:s.viewer_generation,viewerCodeExpires:s.viewer_code_expires,...p};}
  function check(s,revision){if(!Number.isSafeInteger(revision)||revision!==s.revision)throw new HostError('Revisão desatualizada. Atualize antes de alterar.',409);if(s.state!=='active')throw new HostError('Sessão encerrada.',409);}
  const audit=(id,r,op,actor='Organizador (Host)',actorId=null,detail=null)=>db.prepare('INSERT INTO audit(session_id,revision,at,action,actor,actor_id,detail) VALUES(?,?,?,?,?,?,?)').run(id,r,now(),op,actor,actorId,detail);
  async function importRequest(raw){const p=await F.verifyRequest(F.parse(raw));return tx(()=>{
@@ -55,11 +62,22 @@ function openStore(filename){
   const rows=db.prepare('SELECT id,revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE '+clauses.join(' AND ')+' ORDER BY id DESC LIMIT 101').all(...args);const page=rows.slice(0,100);return {rows:page,nextBefore:rows.length>100?page.at(-1).id:null,actions:db.prepare('SELECT DISTINCT action FROM audit WHERE session_id=? ORDER BY action').all(id).map(x=>x.action)};
  }
  function command(id,revision,cmd){return tx(()=>{const s=get(id);check(s,revision);const updated=apply(JSON.parse(s.payload),s.kind,cmd);db.prepare('UPDATE sessions SET payload=?,revision=revision+1,updated=? WHERE id=?').run(JSON.stringify(updated),now(),id);audit(id,revision+1,cmd.type,'Organizador (Host)',null,commandDetail(s,cmd,updated));return summary(get(id));});}
- function close(id,revision){return tx(()=>{const s=get(id);check(s,revision);db.prepare("UPDATE sessions SET state='closed',viewer_hash=NULL,revision=revision+1,updated=? WHERE id=?").run(now(),id);db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,code_hash=NULL,token_hash=NULL WHERE session_id=? AND revoked IS NULL').run(now(),id);audit(id,revision+1,'close');return summary(get(id));});}
+ function close(id,revision){return tx(()=>{const s=get(id);check(s,revision);db.prepare("UPDATE sessions SET state='closed',viewer_hash=NULL,viewer_code_hash=NULL,viewer_code_expires=NULL,viewer_generation=NULL,revision=revision+1,updated=? WHERE id=?").run(now(),id);db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,code_hash=NULL,token_hash=NULL WHERE session_id=? AND revoked IS NULL').run(now(),id);db.prepare('DELETE FROM viewer_access WHERE session_id=?').run(id);audit(id,revision+1,'close');return summary(get(id));});}
  async function exportReturn(id){const s=get(id);if(s.state!=='closed')throw new HostError('Encerre a sessão antes de exportar o retorno.',409);return F.serialize(await F.createReturn(F.parse(s.request),JSON.parse(s.payload)));}
  function exportData(id,format){const s=get(id);if(!['backup','standings','rounds'].includes(format))throw new HostError('Exportação inválida.');return X[format](JSON.parse(s.payload),s.kind);}
- function viewer(id,revision,enabled){return tx(()=>{const s=get(id);check(s,revision);const token=enabled?randomBytes(24).toString('base64url'):null;db.prepare('UPDATE sessions SET viewer_hash=?,revision=revision+1,updated=? WHERE id=?').run(token?hash(token):null,now(),id);audit(id,revision+1,enabled?'viewer-enable':'viewer-revoke');return {token,session:summary(get(id))};});}
- function view(token){if(typeof token!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(token))throw new HostError('Chave inválida ou revogada.',403);const s=db.prepare("SELECT * FROM sessions WHERE viewer_hash=? AND state='active'").get(hash(token));if(!s)throw new HostError('Chave inválida ou revogada.',403);const p=projection(JSON.parse(s.payload),s.kind);p.games.forEach(g=>{delete g.advanceChoices;});return {revision:s.revision,...p};}
+ function viewer(id,revision,enabled){return tx(()=>{const s=get(id);check(s,revision);
+  const token=enabled?randomBytes(24).toString('base64url'):null;let code=null,codeExpires=null,generation=null;
+  if(enabled){do{code='CK-V-'+newCode().slice(3);}while(db.prepare('SELECT 1 FROM sessions WHERE viewer_code_hash=?').get(viewerCodeHash(viewerCode(code))));codeExpires=deadline(2);generation=randomUUID();}
+  db.prepare('UPDATE sessions SET viewer_hash=?,viewer_code_hash=?,viewer_code_expires=?,viewer_generation=?,revision=revision+1,updated=? WHERE id=?').run(token?hash(token):null,code?viewerCodeHash(viewerCode(code)):null,codeExpires,generation,now(),id);
+  db.prepare('DELETE FROM viewer_access WHERE session_id=?').run(id);audit(id,revision+1,enabled?'viewer-enable':'viewer-revoke');return {token,code,codeExpires,generation,session:summary(get(id))};});}
+ function viewerJoin(code){return tx(()=>{const normalized=viewerCode(code);if(!normalized)throw new HostError('Código de visualização inválido ou expirado.',403);
+  const s=db.prepare("SELECT * FROM sessions WHERE viewer_code_hash=? AND viewer_code_expires>? AND state='active' AND viewer_hash IS NOT NULL").get(viewerCodeHash(normalized),now());if(!s)throw new HostError('Código de visualização inválido ou expirado.',403);
+  db.prepare('DELETE FROM viewer_access WHERE expires<=?').run(now());
+  if(db.prepare('SELECT COUNT(*) AS n FROM viewer_access WHERE session_id=?').get(s.id).n>=512)throw new HostError('Limite de acessos por código. Solicite o link ao organizador.',429);
+  const token=secret(),expires=deadline(24);db.prepare('INSERT INTO viewer_access VALUES(?,?,?)').run(hash(token),s.id,expires);return {token,expires};});}
+ function view(token){if(typeof token!=='string'||!(/^[A-Za-z0-9_-]{32}$/.test(token)||tokenPattern.test(token)))throw new HostError('Chave inválida ou revogada.',403);
+  const s=token.length===32?db.prepare("SELECT * FROM sessions WHERE viewer_hash=? AND state='active'").get(hash(token)):db.prepare("SELECT s.* FROM sessions s JOIN viewer_access a ON s.id=a.session_id WHERE a.token_hash=? AND a.expires>? AND s.state='active' AND s.viewer_hash IS NOT NULL").get(hash(token),now());
+  if(!s)throw new HostError('Chave inválida ou revogada.',403);const p=projection(JSON.parse(s.payload),s.kind);p.games.forEach(g=>{delete g.advanceChoices;});return {revision:s.revision,...p};}
  function members(id){get(id);return db.prepare('SELECT id,name,first_table AS firstTable,last_table AS lastTable,created,invite_expires AS inviteExpires,joined,access_expires AS accessExpires,revoked,permissions,code_expires AS codeExpires FROM collaborators WHERE session_id=? ORDER BY created DESC').all(id).map(c=>({...c,permissions:JSON.parse(c.permissions),status:c.revoked?'revoked':(c.joined?c.accessExpires:c.inviteExpires)<=now()?'expired':c.joined?'joined':'pending'}));}
  function invite(id,revision,firstTable=null,lastTable=null,permissions=P.DEFAULT){return tx(()=>{const s=get(id);check(s,revision);
   const perms=P.scope(firstTable,lastTable,permissions,s.kind);
@@ -124,6 +142,6 @@ function openStore(filename){
  function revoke(id,revision,memberId){return tx(()=>{const s=get(id);check(s,revision);const c=db.prepare('SELECT * FROM collaborators WHERE id=? AND session_id=? AND revoked IS NULL').get(memberId,id);if(!c)throw new HostError('Convite ou colaborador não encontrado.',404);
   db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,code_hash=NULL,token_hash=NULL WHERE id=?').run(now(),memberId);
   db.prepare('UPDATE sessions SET revision=revision+1,updated=? WHERE id=?').run(now(),id);audit(id,revision+1,'invite-revoke','Organizador (Host)',null,memberId);return summary(get(id));});}
- return {importRequest,command,close,auditHistory,exportReturn,exportData,viewer,view,invite,join,arbiterView,arbiterCommand,updateMember,revoke,get:id=>({...summary(get(id)),...incidents(get(id)),members:members(id),audit:db.prepare('SELECT revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE session_id=? ORDER BY id DESC LIMIT 100').all(id)}),list:()=>db.prepare('SELECT * FROM sessions ORDER BY created DESC').all().map(summary),stop:()=>db.close()};
+ return {importRequest,command,close,auditHistory,exportReturn,exportData,viewer,viewerJoin,view,invite,join,arbiterView,arbiterCommand,updateMember,revoke,get:id=>({...summary(get(id)),...incidents(get(id)),members:members(id),audit:db.prepare('SELECT revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE session_id=? ORDER BY id DESC LIMIT 100').all(id)}),list:()=>db.prepare('SELECT * FROM sessions ORDER BY created DESC').all().map(summary),stop:()=>db.close()};
 }
 module.exports={openStore,HostError};

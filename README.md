@@ -1,6 +1,6 @@
 # ♞ ChessKing Host
 
-**v0.2.4-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
+**v0.3.0-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
 
 Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessKing/). Nesta versão de desenvolvimento, importa uma competição individual ou coletiva, guarda a sessão em SQLite e disponibiliza um painel de administração local. Não substitui o Core; não usa Discloud, Supabase nem serviços externos.
 
@@ -12,11 +12,11 @@ Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessK
 - Central de exportações sempre disponível: backup JSON do torneio, classificação CSV e resultados de todas as rodadas CSV, sem encerrar a sessão. O backup é uma cópia independente, não substitui automaticamente o torneio original nem contém o banco de sessões ou credenciais.
 - Encerramento e exportação do retorno JSON compatível com o Core. O retorno preserva a identidade original; o Core verifica o recibo e a revisão original. Não se altera o cadastro permanente.
 - Sessões colaborativas opcionais na LAN: convite individual de uso único (2 horas), nome/apelido, credencial revogável (24 horas) e todas as mesas ou intervalo. O padrão é lançar resultados pendentes; o organizador pode delegar correção, avanço, conferência, reabertura e geração de rodadas, além de editar permissões e mesas sem substituir a credencial.
-- Atualização automática por consulta a cada 3 segundos; classificação e mesas autorizadas no celular. Visualização separada com chave de leitura preservada. Não há WebSocket, QR Code ou fila de operações offline nesta versão.
+- Atualização automática por consulta a cada 3 segundos; classificação e mesas autorizadas no celular. Visualização separada com chave de leitura, QR Code, código compartilhado e Modo Telão. Não há WebSocket/SSE ou fila de operações offline nesta versão.
 
 ## Executar no Windows — pacote portátil (x64)
 
-Baixe o artefato **ChessKing-Host-v0.2.4-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
+Baixe o artefato **ChessKing-Host-v0.3.0-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
 
 O banco permanece em `data/chessking-host.db` dentro da pasta do aplicativo. Para atualizar, pare o Host e preserve a pasta `data/` inteira; faça uma cópia de segurança. Não envie dados ao GitHub. O pacote não é assinado digitalmente e pode provocar avisos do Windows; baixe apenas do repositório confiável. A distribuição portátil é experimental.
 
@@ -53,7 +53,7 @@ npm test
 
 A comunicação exige uma rede sem isolamento entre clientes. Se o Windows pedir permissão de firewall, permita somente redes privadas confiáveis; não exponha portas ao roteador/internet. Se o IP mudar, utilize o novo endereço; pode ser necessário novo convite. Se a conexão falhar, o resultado só é considerado salvo após confirmação/consulta ao servidor; não há envio em fila.
 
-Para somente leitura, use a opção de visualização anterior: gere a chave de leitura e abra o endereço da porta 8081 sem `/arbiter`.
+Para somente leitura, use **Autorizar visualização na rede**, conforme a seção ChessKing Display.
 
 A chave de leitura não é convite de árbitro e não dá acesso à administração. Ela permanece válida até ser revogada, substituída ou até a sessão ser encerrada, inclusive após reiniciar o Host. HTTP não é criptografado: terceiros na rede podem interceptar a chave e os dados; não utilize rede pública nem dados reais sensíveis neste protótipo. O administrador é o usuário do computador local, não há conta. Processos locais podem acessar o painel; mantenha o computador protegido. Nenhum dado de cadastro permanente, idade ou escola é enviado explicitamente à visualização; nomes e títulos podem conter informações pessoais. Não há serviço PWA no Host.
 
@@ -78,7 +78,17 @@ Conferir, reabrir e gerar exigem autorização para todas as mesas; conferir, re
 - Árbitros com acesso a todas as mesas podem receber as permissões independentes de registro e resolução/reabertura. As duas permitem consultar os registros internos do torneio. Nenhuma delas é concedida automaticamente a convites anteriores. A resolução ou reabertura exige motivo; a ocorrência permanece no backup e retorno do Core, sem alteração de formato. Torneios por equipes não suportam ocorrências no modelo atual do Core.
 - O histórico do Host registra autor, ID, revisão, horário e detalhes. A pesquisa paginada é exclusiva do organizador e inclui registros anteriores aos 100 recentes. O filtro de ação usa o identificador exato mostrado no painel; o campo de busca pesquisa responsável, ID, ação e detalhe. O histórico SQLite não é uma trilha inviolável nem é integralmente exportado para o Core. Espectadores e árbitros sem as novas permissões não recebem ocorrências.
 - A interface web foi aproximada do ChessKing Core: identidade visual, temas claro/escuro locais e atalhos de navegação. O navegador continua sendo a interface nesta versão. Janela nativa/wrapper compartilhado será avaliado na etapa multiplataforma.
-- O acesso de espectadores continua por chave de leitura nesta entrega. Link direto, QR e código curto reutilizável específico de leitura estão previstos para a etapa Display (0.3.x), sem reutilizar convites individuais de árbitros.
+
+
+## ChessKing Display e espectadores (v0.3.0-dev)
+
+1. Inicie o Host no modo 2 e selecione uma sessão ativa. Clique em **Autorizar visualização na rede**. O painel de compartilhamento apresenta link de acompanhamento, link direto do Modo Telão, QR Codes offline (com download PNG), chave de leitura e código curto `CK-V-XXXX-XXXX`. Credenciais ficam ocultas por padrão; use Mostrar ou Copiar. Escolha o endereço da rede utilizada pelos espectadores.
+2. No outro aparelho, abra o link/QR ou visite `http://IP-DO-HOST:8081/` e informe o código de espectador. Não precisa de nome. O endereço `/display` abre o telão diretamente; ambas as páginas permitem alternar os modos. O link inclui a chave em fragmento, removido da barra após a abertura. O navegador guarda a credencial na sessão da aba quando possível.
+3. O modo de acompanhamento mostra a última rodada e a classificação. O Modo Telão oferece fonte maior, tela cheia quando suportada, seleção de confrontos/classificação/alternância, intervalo de 5–60 segundos, paginação de 6–20 linhas, anterior/próxima e pausa. Ajuste as linhas à resolução do aparelho. Resultados são atualizados por consulta ao servidor a cada 3 segundos; notificações por eventos ficam para 0.3.1. Não transmite vídeo das partidas nem lances de xadrez.
+4. O mesmo link ou código pode ser usado por várias pessoas. O código de 40 bits expira em duas horas, mas cada ingresso por código recebe uma credencial de leitura de 24 horas. Limite de 512 credenciais não expiradas por sessão; links diretos não consomem esse limite. A emissão por código é limitada a 20 tentativas/minuto por IP e 120/minuto globais. O link e a chave de leitura anteriores (32 caracteres) são aceitos até revogação, substituição ou encerramento. Os acessos de leitura não autorizam operações de árbitro, exportações ou auditoria.
+5. **Compartilhar visualização** reabre o painel nesta mesma aba. Recarregar perde a cópia das chaves no painel, não os acessos já emitidos. **Gerar nova chave de visualização** substitui link e código e invalida todas as credenciais anteriores. **Revogar visualização** ou encerrar sessão também invalida todos os acessos. Para exibir a classificação final, mantenha a sessão ativa até concluir a apresentação; exportações convencionais estão disponíveis antes e depois do encerramento.
+
+O SQLite preserva sessões e hashes após reinício; migração de esquema aditiva, compatível com a chave antiga. O Host deve estar ligado e acessível na mesma rede privada. HTTP sem criptografia: quem possuir/interceptar uma credencial de leitura pode ver os nomes e resultados. Não exponha a porta 8081 à internet. Não há contagem de espectadores online, histórico de rodadas no telão ou sincronização por eventos nesta entrega.
 
 ## Armazenamento
 
@@ -87,7 +97,7 @@ Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transa
 ## Estrutura
 
 - `server.js`, `server/`: inicialização, HTTP, validação e persistência.
-- `frontend/`: painel local, interface do árbitro e visualização experimental.
+- `frontend/`: painel local, interface do árbitro, espectadores e Modo Telão.
 - `vendor/chessking/`: módulos sem alterações, fixados na v3.1.1, com licença MIT original. Não são um segundo Core completo.
 - `tests/`: regressão da integração; `docs/API.md`: contrato inicial; `docs/ROADMAP.md`: próximas etapas.
 
@@ -95,14 +105,15 @@ Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transa
 
 | Versão Host | Situação | Objetivo |
 |---|---|---|
+| 0.3.0-dev | Implementada | Display, compartilhamento de espectadores e rotação paginada. |
 | 0.2.4-dev | Implementada | Ocorrências individuais, auditoria paginada e interface visual do Core. |
 | 0.2.3-dev | Implementada | Convites ocultos, QR Code offline e código curto. |
 | 0.2.2-dev | Implementada | Exportações independentes e retorno destacado. |
 | 0.2.1-dev | Implementada | Permissões personalizadas, edição de escopo e correção/reabertura autorizadas. |
 | 0.2.0-dev | Implementada | Convites individuais, edição remota de resultados pendentes, escopo de mesas, revogação e autoria. |
 | 0.1.1-dev | Implementada no código | Lançador Windows portátil e compilação automatizada; validação Windows via CI. |
-| 0.1.0-dev | Implementada | Servidor, SQLite, transferência, painel local, interface do árbitro e visualização experimental. |
-| 0.3.x-dev | Planejada | Display em rede, compartilhamento de espectadores por link, QR e código curto reutilizável; atualização por eventos e rotação. |
+| 0.1.0-dev | Implementada | Servidor, SQLite, transferência, painel local, interface do árbitro, espectadores e Modo Telão. |
+| 0.3.1-dev | Planejada | Notificações por eventos e refinamentos do Display. |
 | 0.4.x-dev | Planejada | Reconexão, idempotência, revisão por partida, fila de operações, auditoria e recuperação. |
 | 0.5.0-dev | Planejada | Adaptação multiplataforma e avaliação de janela própria com interface web compartilhada. |
 | 0.6.0-dev | Planejada | APK Android experimental, servidor local e SQLite. |
