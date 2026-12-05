@@ -90,3 +90,49 @@ test('HTTP: QR offline, código curto aceito e resposta do convite exclusiva do 
 test('QR encoder: matriz quadrada com padrões de localização e URL ASCII longa',()=>{
  const m=require('../server/qr').matrix('http://192.168.123.234:8081/arbiter#'+'a'.repeat(43));assert(m.length>=29);assert(m.every(r=>r.length===m.length&&/^[01]+$/.test(r)));assert.equal(m[0].slice(0,7),'1111111');assert.equal(m[1].slice(0,7),'1000001');assert.equal(m[0].slice(-7),'1111111');assert.equal(m.at(-1).slice(0,7),'1111111');
 });
+
+test('ocorrências: permissões independentes, confidencialidade, revisão e retorno Core',async t=>{
+ const env=await setup(t),{store,id,data,request}=env;
+ assert.throws(()=>store.invite(id,1,1,1,['incident']),/todas as mesas/);
+ const reporter=store.join(store.invite(id,1,null,null,['incident']).token,'Ana');
+ const resolver=store.join(store.invite(id,2,null,null,['resolveIncident']).token,'Bruno');
+ const regular=join(store,id).member;
+ let v=store.arbiterView(reporter.token);const op={type:'incident',round:1,category:'conduct',description:'Registro privado de teste'};
+ assert.throws(()=>store.arbiterCommand(regular.token,v.revision,op),/não autorizada/);
+ assert.throws(()=>store.arbiterCommand(reporter.token,v.revision,{...op,round:999}),/Rodada inválida/);
+ assert.throws(()=>store.arbiterCommand(reporter.token,v.revision,{...op,description:{bad:true}}),/descrição/);
+ v=store.arbiterCommand(reporter.token,v.revision,op);const i=v.incidents[0];assert.equal(i.status,'open');assert.match(i.operator,/Ana/);
+ assert.equal(store.arbiterView(regular.token).incidents,undefined);assert.equal(store.list()[0].incidents,undefined);
+ const viewer=store.viewer(id,v.revision,true);assert.equal(store.view(viewer.token).incidents,undefined);assert.equal(store.view(viewer.token).audit,undefined);
+ assert.throws(()=>store.arbiterCommand(resolver.token,v.revision,{type:'resolveIncident',id:i.id,reopen:false,resolution:'Decisão'}),/desatualizada/);
+ v=store.arbiterView(resolver.token);const close={type:'resolveIncident',id:i.id,reopen:false,resolution:'Decisão'};
+ assert.throws(()=>store.arbiterCommand(reporter.token,v.revision,close),/não autorizada/);
+ assert.throws(()=>store.arbiterCommand(resolver.token,v.revision,{...close,resolution:' '}),/decisão/);
+ v=store.arbiterCommand(resolver.token,v.revision,close);assert.equal(v.incidents[0].status,'closed');assert.match(v.incidents[0].resolvedBy,/Bruno/);
+ assert.throws(()=>store.arbiterCommand(resolver.token,v.revision,close),/indisponível/);
+ v=store.arbiterCommand(resolver.token,v.revision,{...close,reopen:true,resolution:'Recurso recebido'});assert.equal(v.incidents[0].status,'open');
+ assert(store.get(id).audit.some(x=>x.actorId===reporter.id&&x.action==='arbiter-incident'&&x.detail.includes(i.id)));
+ env.restart();const s=env.store.get(id);assert.equal(s.incidents[0].resolution,'Recurso recebido');env.store.close(id,s.revision);
+ const ret=F.parse(await env.store.exportReturn(id)),plan=await F.planReturn(data,ret,F.receipt(request));assert.equal(plan.db.events[0].arbitration.incidents[0].id,i.id);assert.equal(plan.db.events[0].arbitration.incidents[0].status,'open');
+});
+test('ocorrências gerais, restrição coletiva, rodada conferida e auditoria de administrador',async t=>{
+ const {store,id}=await setup(t);let s=store.get(id);for(const g of s.games)s=store.command(id,s.revision,cmd(g));s=store.command(id,s.revision,{type:'review',round:1});
+ s=store.command(id,s.revision,{type:'incident',category:'appeal',round:null,description:'Recurso geral'});assert(s.reviewed);let full=store.get(id);assert.equal(full.incidents[0].round,null);assert(full.audit.find(x=>x.action==='result').detail.includes('1-0'));
+ const inc=full.incidents[0];s=store.command(id,s.revision,{type:'resolveIncident',id:inc.id,reopen:false,resolution:'Indeferido'});assert(s.reviewed);assert.equal(store.get(id).incidents[0].status,'closed');
+ const team=await setup(t,'team');assert.throws(()=>team.store.invite(team.id,1,null,null,['incident']),/individuais/);assert.throws(()=>team.store.command(team.id,1,{type:'incident',category:'other',round:null,description:'Teste'}),/individuais/);
+});
+test('histórico paginado e filtrado: inclui registros antigos, consulta isolada por sessão',async t=>{
+ const {store,id}=await setup(t);let s=store.get(id);for(let i=0;i<105;i++)s=store.command(id,s.revision,{type:'incident',category:'other',round:null,description:'Ocorrencia '+i});
+ const page=store.auditHistory(id,{action:'incident'});assert.equal(page.rows.length,100);assert(page.nextBefore);const older=store.auditHistory(id,{action:'incident',before:page.nextBefore});assert.equal(older.rows.length,5);assert.equal(older.nextBefore,null);assert(!older.rows.some(x=>page.rows.some(y=>y.id===x.id)));
+ assert.equal(store.auditHistory(id,{query:'ocorrencia 104',action:'incident'}).rows.length,1);assert.equal(store.auditHistory(id,{query:"' OR 1=1 --"}).rows.length,0);assert.throws(()=>store.auditHistory(id,{before:0}),/Filtro/);
+ const another=await setup(t,'team');assert.equal(another.store.auditHistory(another.id,{action:'incident'}).rows.length,0);
+});
+test('HTTP: ocorrências e auditoria privadas, sem privilégios de espectadores ou árbitro comum',async t=>{
+ const {store,id}=await setup(t),a=createServer(store,{lanPort:8081}),b=createServer(store,{admin:false});await Promise.all([a,b].map(s=>new Promise(r=>s.listen(0,'127.0.0.1',r))));t.after(()=>Promise.all([a,b].map(s=>new Promise(r=>s.close(r)))));
+ const admin='http://127.0.0.1:'+a.address().port,lan='http://127.0.0.1:'+b.address().port,p='/api/v1/sessions/'+id,csrf=(await(await fetch(admin+'/api/v1/config')).json()).csrf;
+ const post=(base,path,data,headers={})=>fetch(base+path,{method:'POST',headers:{Origin:base,'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
+ const h={'X-ChessKing-CSRF':csrf};const i=await(await post(admin,p+'/invite',{revision:1,permissions:['incident']},h)).json();const m=await(await post(lan,'/api/v1/join',{token:i.token,name:'Ana'})).json();const auth={Authorization:'Bearer '+m.token};let v=await(await fetch(lan+'/api/v1/arbiter',{headers:auth})).json();
+ const command={type:'incident',round:1,category:'other',description:'Privado'};const r=await post(lan,'/api/v1/arbiter/command',{revision:v.revision,command},auth);assert.equal(r.status,200);v=await r.json();assert.equal(v.incidents.length,1);
+ assert.equal((await fetch(lan+p+'/audit',{headers:auth})).status,403);assert.equal((await fetch(lan+p,{headers:auth})).status,403);const audit=await(await fetch(admin+p+'/audit?action=arbiter-incident&q=Privado')).json();assert.equal(audit.rows.length,1);
+ const key=store.viewer(id,v.revision,true).token;const vh={Authorization:'Bearer '+key};const view=await(await fetch(lan+'/api/v1/view',{headers:vh})).json();assert.equal(view.incidents,undefined);assert.equal((await post(lan,'/api/v1/arbiter/command',{revision:v.revision,command},vh)).status,403);
+});

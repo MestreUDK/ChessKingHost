@@ -1,4 +1,4 @@
-# Contrato inicial — Host v0.2.3-dev
+# Contrato inicial — Host v0.2.4-dev
 
 O servidor local administra uma competição por sessão. Não implementa ainda o contrato remoto completo do Core. A API `/api/v1` usa JSON; todos os comandos do organizador exigem `Origin` exata e `X-ChessKing-CSRF` da configuração local. O painel escuta somente em `127.0.0.1`. A porta opcional LAN oferece leitura e operações autorizadas por árbitros, sem acesso remoto ao painel administrativo. Não há CORS.
 
@@ -8,7 +8,8 @@ O servidor local administra uma competição por sessão. Não implementa ainda 
 | GET | `/config` | CSRF efêmero e endereços LAN (admin) |
 | GET | `/sessions` | Listagem (admin) |
 | POST | `/sessions` | Wrapper JSON de envio (até 32 MiB) |
-| GET | `/sessions/:id` | Projeção e histórico (admin) |
+| GET | `/sessions/:id` | Projeção, ocorrências individuais e 100 registros recentes (admin) |
+| GET | `/sessions/:id/audit` | Histórico paginado (admin), filtros `action`, `q`, `before` opcionais |
 | POST | `/sessions/:id/command` | `{revision,command}` |
 | POST | `/sessions/:id/viewer` | `{revision,enabled}`; devolve chave em texto uma vez |
 | POST | `/sessions/:id/close` | `{revision}`; fecha sessão e revoga todos os acessos |
@@ -44,3 +45,10 @@ Exportações não alteram o estado ou a revisão da sessão. CSV usa UTF-8 BOM,
 O código curto `CK-XXXX-XXXX` usa 8 caracteres aleatórios do alfabeto Crockford de 32 símbolos (40 bits); aceita letras minúsculas e a omissão do hífen entre os grupos, mantendo `CK-`. Expira após 15 minutos, sem reduzir a validade de 2 horas do token longo. O servidor armazena somente seu SHA-256 com separação de domínio e índice único; os convites antigos continuam funcionando com o token longo. O ingresso por qualquer formato consome os dois na mesma transação. Revogação e fechamento invalidam ambos. O código não é credencial de operação: a credencial individual de 256 bits continua obrigatória. Os limites são 10 ingressos/min por IP e 30 tentativas/min globais para códigos com prefixo `CK-` (incluindo tentativas bem-sucedidas); contadores em memória reiniciam com o servidor. Use rede privada confiável; o código curto é menos resistente a adivinhação e a extração do banco do que o token longo.
 
 O QR Code contém a URL com token longo no fragmento (`/arbiter#...`), não o código curto. A matriz é calculada no servidor por biblioteca vendorizada, sem chamadas externas. O navegador desenha a matriz com margem de quatro módulos e permite baixar PNG. A API de listagem não expõe segredos nem QR; apenas a resposta administrativa de criação os fornece. O painel preserva essa resposta em memória da aba para convites pendentes, sem localStorage/sessionStorage. Ocultação é proteção visual, não criptografia. O endereço de ingresso não é secreto.
+
+
+### Ocorrências e auditoria (v0.2.4)
+
+Novos comandos `incident` (`category`: result, conduct, absence, pairing, appeal ou other; `round`: inteiro de rodada existente ou null para geral; `description`: texto de 1–1.000 caracteres) e `resolveIncident` (`id`, `reopen`: booleano, `resolution`: texto obrigatório de até 1.000 caracteres). Ambos exclusivos de torneios individuais. Não alteram partidas nem invalidam conferência válida. O servidor cria o identificador da ocorrência e utiliza o módulo de arbitragem fixado na v3.1.1; o retorno preserva as ocorrências. As permissões `incident` e `resolveIncident` exigem escopo todas as mesas, são independentes e permitem consulta das ocorrências; sem elas, o campo `incidents` não é enviado aos árbitros. Espectadores nunca recebem ocorrências nem auditoria. O administrador pode consultar ocorrências da sessão encerrada, mas não alterá-las.
+
+`GET /sessions/:id/audit?action=arbiter-incident&q=Ana&before=123` é exclusivo da administração local. `before` é cursor inteiro positivo, exclusivo; omitir para a página mais recente. `action` é identificador exato, `q` busca por substring nos campos de autoria, ação e detalhe (SQLite lower, sem normalização completa de acentos). Resposta `{rows,nextBefore,actions}` com até 100 registros ordenados do mais recente, cursor nulo quando não há mais e ações disponíveis. A auditoria grava detalhes dos novos comandos de administrador e árbitro; registros antigos não são reescritos. Nenhum token é incluído deliberadamente; não coloque credenciais ou dados sensíveis na descrição de ocorrências.

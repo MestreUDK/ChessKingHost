@@ -1,6 +1,6 @@
 # ♞ ChessKing Host
 
-**v0.2.3-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
+**v0.2.4-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
 
 Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessKing/). Nesta versão de desenvolvimento, importa uma competição individual ou coletiva, guarda a sessão em SQLite e disponibiliza um painel de administração local. Não substitui o Core; não usa Discloud, Supabase nem serviços externos.
 
@@ -16,7 +16,7 @@ Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessK
 
 ## Executar no Windows — pacote portátil (x64)
 
-Baixe o artefato **ChessKing-Host-v0.2.3-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
+Baixe o artefato **ChessKing-Host-v0.2.4-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
 
 O banco permanece em `data/chessking-host.db` dentro da pasta do aplicativo. Para atualizar, pare o Host e preserve a pasta `data/` inteira; faça uma cópia de segurança. Não envie dados ao GitHub. O pacote não é assinado digitalmente e pode provocar avisos do Windows; baixe apenas do repositório confiável. A distribuição portátil é experimental.
 
@@ -67,12 +67,22 @@ A chave de leitura não é convite de árbitro e não dá acesso à administraç
 | Conferir rodada | Confere e protege a última rodada individual completa. |
 | Reabrir conferência | Desprotege a última rodada individual conferida, com motivo obrigatório. Não concede correção por si só. |
 | Gerar próxima rodada | Permite avançar quando os motores e regras de arbitragem autorizarem. |
+| Registrar ocorrências | Registra ocorrência geral ou associada a uma rodada individual. |
+| Resolver ou reabrir ocorrências | Encerra ou reabre ocorrência com decisão/motivo obrigatório. |
 
 Conferir, reabrir e gerar exigem autorização para todas as mesas; conferir, reabrir e decidir avanço são exclusivos de competições individuais. Sem permissões, a credencial permite consulta das mesas atribuídas e classificação. As permissões não concedem gestão de convites, encerramento, exportação, edição de participantes ou acesso ao painel administrativo. Para corrigir uma rodada individual conferida, reabra-a primeiro e depois confirme a correção; confira novamente quando terminar. Não é possível reabrir uma rodada anterior à última, nem uma sessão encerrada. O organizador pode ajustar o escopo e as permissões no painel; mudanças são aplicadas no servidor imediatamente e aparecem no cliente na próxima atualização. Uma seleção antiga pode exigir atualização manual.
 
+## Ocorrências e auditoria (v0.2.4-dev)
+
+- O organizador pode registrar ocorrências gerais ou de qualquer rodada individual, inclusive conferida. Categorias: resultado, conduta, ausência/W.O., emparceiramento, recurso e outra. Registro de ocorrência não altera pontuação nem destrava resultados.
+- Árbitros com acesso a todas as mesas podem receber as permissões independentes de registro e resolução/reabertura. As duas permitem consultar os registros internos do torneio. Nenhuma delas é concedida automaticamente a convites anteriores. A resolução ou reabertura exige motivo; a ocorrência permanece no backup e retorno do Core, sem alteração de formato. Torneios por equipes não suportam ocorrências no modelo atual do Core.
+- O histórico do Host registra autor, ID, revisão, horário e detalhes. A pesquisa paginada é exclusiva do organizador e inclui registros anteriores aos 100 recentes. O filtro de ação usa o identificador exato mostrado no painel; o campo de busca pesquisa responsável, ID, ação e detalhe. O histórico SQLite não é uma trilha inviolável nem é integralmente exportado para o Core. Espectadores e árbitros sem as novas permissões não recebem ocorrências.
+- A interface web foi aproximada do ChessKing Core: identidade visual, temas claro/escuro locais e atalhos de navegação. O navegador continua sendo a interface nesta versão. Janela nativa/wrapper compartilhado será avaliado na etapa multiplataforma.
+- O acesso de espectadores continua por chave de leitura nesta entrega. Link direto, QR e código curto reutilizável específico de leitura estão previstos para a etapa Display (0.3.x), sem reutilizar convites individuais de árbitros.
+
 ## Armazenamento
 
-Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transações e WAL. A confirmação é enviada após a gravação. Não copie apenas o arquivo `.db` enquanto o Host estiver rodando: encerre antes de copiar a pasta `data/` inteira. O histórico no painel mostra até 100 operações recentes; o banco conserva as operações registradas. O histórico individual com o nome e identificador abreviado do árbitro também é preservado no JSON de retorno; o histórico separado do Host (incluindo autoria dos resultados coletivos) não é exportado como parte do backup do Core. O banco não é criptografado em repouso. A migração SQLite acrescenta tabelas/colunas sem excluir sessões. Convites e credenciais da v0.2.0 conservam apenas a permissão de lançamento de resultados pendentes. As chaves de convite, códigos curtos e acessos são armazenados como hashes; o painel só conserva as credenciais recém-criadas em memória da aba enquanto o convite está pendente. Recarregar/fechar a página perde essa cópia (revogue e crie outro convite se necessário). O código curto tem 40 bits aleatórios, menor entropia que o link completo; use apenas na rede privada, com validade de 15 minutos. Limites por IP e global para códigos curtos reduzem tentativas repetidas, mas não constituem proteção completa contra ataques na LAN. Não armazene credenciais no repositório. Não há exclusão automática ou limpeza de sessões nesta versão.
+Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transações e WAL. A confirmação é enviada após a gravação. Não copie apenas o arquivo `.db` enquanto o Host estiver rodando: encerre antes de copiar a pasta `data/` inteira. O histórico no painel mostra até 100 operações recentes; use Pesquisar histórico para consultar todos os registros por páginas e filtrar por ação, nome, ID ou detalhe. O banco conserva as operações registradas. O histórico individual com o nome e identificador abreviado do árbitro também é preservado no JSON de retorno; o histórico separado do Host (incluindo autoria dos resultados coletivos) não é exportado como parte do backup do Core. O banco não é criptografado em repouso. A migração SQLite acrescenta tabelas/colunas sem excluir sessões. Convites e credenciais da v0.2.0 conservam apenas a permissão de lançamento de resultados pendentes. As chaves de convite, códigos curtos e acessos são armazenados como hashes; o painel só conserva as credenciais recém-criadas em memória da aba enquanto o convite está pendente. Recarregar/fechar a página perde essa cópia (revogue e crie outro convite se necessário). O código curto tem 40 bits aleatórios, menor entropia que o link completo; use apenas na rede privada, com validade de 15 minutos. Limites por IP e global para códigos curtos reduzem tentativas repetidas, mas não constituem proteção completa contra ataques na LAN. Não armazene credenciais no repositório. Não há exclusão automática ou limpeza de sessões nesta versão.
 
 ## Estrutura
 
@@ -85,16 +95,16 @@ Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transa
 
 | Versão Host | Situação | Objetivo |
 |---|---|---|
+| 0.2.4-dev | Implementada | Ocorrências individuais, auditoria paginada e interface visual do Core. |
 | 0.2.3-dev | Implementada | Convites ocultos, QR Code offline e código curto. |
 | 0.2.2-dev | Implementada | Exportações independentes e retorno destacado. |
 | 0.2.1-dev | Implementada | Permissões personalizadas, edição de escopo e correção/reabertura autorizadas. |
 | 0.2.0-dev | Implementada | Convites individuais, edição remota de resultados pendentes, escopo de mesas, revogação e autoria. |
 | 0.1.1-dev | Implementada no código | Lançador Windows portátil e compilação automatizada; validação Windows via CI. |
 | 0.1.0-dev | Implementada | Servidor, SQLite, transferência, painel local, interface do árbitro e visualização experimental. |
-| 0.2.4-dev | Planejada | Ocorrências e auditoria colaborativa. |
-| 0.3.x-dev | Planejada | Display em rede, atualização por eventos e rotação. |
+| 0.3.x-dev | Planejada | Display em rede, compartilhamento de espectadores por link, QR e código curto reutilizável; atualização por eventos e rotação. |
 | 0.4.x-dev | Planejada | Reconexão, idempotência, revisão por partida, fila de operações, auditoria e recuperação. |
-| 0.5.0-dev | Planejada | Adaptação multiplataforma. |
+| 0.5.0-dev | Planejada | Adaptação multiplataforma e avaliação de janela própria com interface web compartilhada. |
 | 0.6.0-dev | Planejada | APK Android experimental, servidor local e SQLite. |
 | 0.7.0-dev | Planejada | Integração e testes em Windows/Android. |
 | 1.0.0 | Planejada | Consolidação após testes reais. |

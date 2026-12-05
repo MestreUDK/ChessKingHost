@@ -1,7 +1,7 @@
 'use strict';
 const {DatabaseSync}=require('node:sqlite');
 const {randomUUID,randomBytes,createHash}=require('node:crypto');
-const {F,B,apply,projection}=require('./core');
+const {F,B,A,competition,apply,projection}=require('./core');
 const P=require('./permissions');
 const X=require('./exports');
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -43,7 +43,18 @@ function openStore(filename){
   const old=db.prepare('SELECT * FROM sessions WHERE transfer_id=?').get(p.transferId);if(old){if(old.request!==F.serialize(p))throw new HostError('Identificador de envio já utilizado.',409);return summary(old);}
   if(db.prepare("SELECT id FROM sessions WHERE kind=? AND tournament_id=? AND state='active'").get(p.kind,p.tournamentId))throw new HostError('Já existe uma sessão ativa desta competição.',409);
   const id=randomUUID(),ts=now();db.prepare("INSERT INTO sessions(id,transfer_id,kind,tournament_id,request,payload,state,created,updated) VALUES(?,?,?,?,?,?,'active',?,?)").run(id,p.transferId,p.kind,p.tournamentId,F.serialize(p),JSON.stringify(p.payload),ts,ts);audit(id,0,'import');return summary(get(id));});}
- function command(id,revision,cmd){return tx(()=>{const s=get(id);check(s,revision);const updated=apply(JSON.parse(s.payload),s.kind,cmd);db.prepare('UPDATE sessions SET payload=?,revision=revision+1,updated=? WHERE id=?').run(JSON.stringify(updated),now(),id);audit(id,revision+1,cmd.type);return summary(get(id));});}
+ function incidents(s){if(s.kind!=='individual')return {};const t=competition(JSON.parse(s.payload),s.kind);return {incidents:A.get(t).incidents,incidentRounds:t.rounds.map(r=>r.no)};}
+ function commandDetail(s,cmd,updated){const p=projection(JSON.parse(s.payload),s.kind),next=projection(updated,s.kind);
+  if(cmd.type==='incident'){const i=A.get(competition(updated,s.kind)).incidents.at(-1);return JSON.stringify({id:i.id,category:i.type,round:i.round,description:i.description});}
+  if(cmd.type==='resolveIncident'){const i=A.get(competition(updated,s.kind)).incidents.find(i=>i.id===cmd.id);return JSON.stringify({id:i.id,round:i.round,status:i.status,resolution:i.resolution});}
+  if(cmd.type==='result'||cmd.type==='advance'){const match=g=>g.game===cmd.game&&(s.kind==='individual'||g.board===cmd.board),g=p.games.find(match),n=next.games.find(match);return JSON.stringify({round:p.round,table:g?.table,before:cmd.type==='result'?g?.result:g?.advance,after:cmd.type==='result'?n?.result:n?.advance});}
+  return JSON.stringify({round:cmd.type==='generate'?next.round:p.round,...(cmd.type==='reopen'?{reason:cmd.reason}:{})});
+ }
+ function auditHistory(id,{before=null,action='',query=''}={}){get(id);if(before!==null&&(!Number.isSafeInteger(before)||before<1)||typeof action!=='string'||action.length>80||typeof query!=='string'||query.length>200)throw new HostError('Filtro inválido.');
+  const clauses=['session_id=?'],args=[id];if(before!==null){clauses.push('id<?');args.push(before);}if(action){clauses.push('action=?');args.push(action);}if(query.trim()){clauses.push("instr(lower(coalesce(actor,'')||' '||action||' '||coalesce(detail,'')||' '||coalesce(actor_id,'')),lower(?))>0");args.push(query.trim());}
+  const rows=db.prepare('SELECT id,revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE '+clauses.join(' AND ')+' ORDER BY id DESC LIMIT 101').all(...args);const page=rows.slice(0,100);return {rows:page,nextBefore:rows.length>100?page.at(-1).id:null,actions:db.prepare('SELECT DISTINCT action FROM audit WHERE session_id=? ORDER BY action').all(id).map(x=>x.action)};
+ }
+ function command(id,revision,cmd){return tx(()=>{const s=get(id);check(s,revision);const updated=apply(JSON.parse(s.payload),s.kind,cmd);db.prepare('UPDATE sessions SET payload=?,revision=revision+1,updated=? WHERE id=?').run(JSON.stringify(updated),now(),id);audit(id,revision+1,cmd.type,'Organizador (Host)',null,commandDetail(s,cmd,updated));return summary(get(id));});}
  function close(id,revision){return tx(()=>{const s=get(id);check(s,revision);db.prepare("UPDATE sessions SET state='closed',viewer_hash=NULL,revision=revision+1,updated=? WHERE id=?").run(now(),id);db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,code_hash=NULL,token_hash=NULL WHERE session_id=? AND revoked IS NULL').run(now(),id);audit(id,revision+1,'close');return summary(get(id));});}
  async function exportReturn(id){const s=get(id);if(s.state!=='closed')throw new HostError('Encerre a sessão antes de exportar o retorno.',409);return F.serialize(await F.createReturn(F.parse(s.request),JSON.parse(s.payload)));}
  function exportData(id,format){const s=get(id);if(!['backup','standings','rounds'].includes(format))throw new HostError('Exportação inválida.');return X[format](JSON.parse(s.payload),s.kind);}
@@ -71,11 +82,11 @@ function openStore(filename){
   const c=db.prepare('SELECT * FROM collaborators WHERE token_hash=? AND revoked IS NULL AND access_expires>?').get(hash(token),now());if(!c)throw new HostError('Acesso inválido, expirado ou revogado.',403);
   const s=get(c.session_id);if(s.state!=='active')throw new HostError('Sessão encerrada.',403);return {c,s};}
  const allowedTable=(c,g)=>!!g?.black&&Number.isSafeInteger(Number(g.table))&&(c.first_table===null||Number(g.table)>=c.first_table&&Number(g.table)<=c.last_table);
- function arbiterView(token){const {c,s}=authenticated(token),p=projection(JSON.parse(s.payload),s.kind),permissions=P.read(c,s.kind);p.games=p.games.filter(g=>allowedTable(c,g)).map(g=>{if(!permissions.includes('advance'))delete g.advanceChoices;return g;});return {revision:s.revision,...p,member:{id:c.id,name:c.name,firstTable:c.first_table,lastTable:c.last_table,expires:c.access_expires,permissions}};}
+ function arbiterView(token){const {c,s}=authenticated(token),p=projection(JSON.parse(s.payload),s.kind),permissions=P.read(c,s.kind);p.games=p.games.filter(g=>allowedTable(c,g)).map(g=>{if(!permissions.includes('advance'))delete g.advanceChoices;return g;});return {revision:s.revision,...p,...(permissions.some(k=>['incident','resolveIncident'].includes(k))?incidents(s):{}),member:{id:c.id,name:c.name,firstTable:c.first_table,lastTable:c.last_table,expires:c.access_expires,permissions}};}
  function arbiterCommand(token,revision,cmd){return tx(()=>{const {c,s}=authenticated(token);check(s,revision);
   const perms=P.read(c,s.kind),has=p=>perms.includes(p),deny=()=>{throw new HostError('Operação não autorizada pelas permissões do árbitro (por padrão, somente resultados pendentes).',403);};
   const p=projection(JSON.parse(s.payload),s.kind);let clean,detail;
-  if(!cmd||!['result','advance','review','reopen','generate'].includes(cmd.type))deny();
+  if(!cmd||!['result','advance','review','reopen','generate','incident','resolveIncident'].includes(cmd.type))deny();
   if(cmd.type==='result'||cmd.type==='advance'){
    if(cmd.type==='result'&&!has('result')&&!has('correct')||cmd.type==='advance'&&!has('advance'))deny();
    if(!Number.isSafeInteger(cmd.game)||cmd.game<0||(s.kind==='team'?(!Number.isSafeInteger(cmd.board)||cmd.board<0):cmd.board!==undefined))throw new HostError('Mesa ou tabuleiro inválido.');
@@ -93,6 +104,9 @@ function openStore(filename){
     if(g.advance&&cmd.confirm!==true)throw new HostError('Confirme a correção do avanço.',409);
     clean={type:'advance',round:cmd.round,game:cmd.game,advance:cmd.advance,confirm:!!g.advance};detail=`Rodada ${p.round} · Mesa ${g.table} · avanço: ${g.advanceChoices?.find(x=>x.id===cmd.advance)?.name??'inválido'}`;
    }
+  }else if(['incident','resolveIncident'].includes(cmd.type)){
+   if(c.first_table!==null||s.kind!=='individual'||!has(cmd.type))deny();
+   clean=cmd.type==='incident'?{type:cmd.type,category:cmd.category,round:cmd.round,description:cmd.description}:{type:cmd.type,id:cmd.id,resolution:cmd.resolution,reopen:cmd.reopen};
   }else{
    if(c.first_table!==null||!has(cmd.type))deny();
    if(cmd.type!=='generate'&&(s.kind!=='individual'||cmd.round!==p.round))deny();
@@ -101,7 +115,7 @@ function openStore(filename){
   const actor=`${c.name} (Árbitro ${c.id.slice(0,8)})`;
   const updated=apply(JSON.parse(s.payload),s.kind,clean,actor);
   db.prepare('UPDATE sessions SET payload=?,revision=revision+1,updated=? WHERE id=?').run(JSON.stringify(updated),now(),s.id);
-  audit(s.id,revision+1,'arbiter-'+cmd.type,c.name,c.id,detail);return arbiterView(token);});}
+  audit(s.id,revision+1,'arbiter-'+cmd.type,c.name,c.id,detail??commandDetail(s,clean,updated));return arbiterView(token);});}
  function updateMember(id,revision,memberId,firstTable,lastTable,permissions){return tx(()=>{const s=get(id);check(s,revision);const c=db.prepare('SELECT * FROM collaborators WHERE id=? AND session_id=? AND revoked IS NULL').get(memberId,id);if(!c)throw new HostError('Convite ou colaborador não encontrado.',404);
   if((c.joined?c.access_expires:c.invite_expires)<=now())throw new HostError('Acesso expirado. Crie um novo convite.',409);
   const perms=P.scope(firstTable,lastTable,permissions,s.kind),previous={firstTable:c.first_table,lastTable:c.last_table,permissions:P.read(c,s.kind)};
@@ -110,6 +124,6 @@ function openStore(filename){
  function revoke(id,revision,memberId){return tx(()=>{const s=get(id);check(s,revision);const c=db.prepare('SELECT * FROM collaborators WHERE id=? AND session_id=? AND revoked IS NULL').get(memberId,id);if(!c)throw new HostError('Convite ou colaborador não encontrado.',404);
   db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,code_hash=NULL,token_hash=NULL WHERE id=?').run(now(),memberId);
   db.prepare('UPDATE sessions SET revision=revision+1,updated=? WHERE id=?').run(now(),id);audit(id,revision+1,'invite-revoke','Organizador (Host)',null,memberId);return summary(get(id));});}
- return {importRequest,command,close,exportReturn,exportData,viewer,view,invite,join,arbiterView,arbiterCommand,updateMember,revoke,get:id=>({...summary(get(id)),members:members(id),audit:db.prepare('SELECT revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE session_id=? ORDER BY id DESC LIMIT 100').all(id)}),list:()=>db.prepare('SELECT * FROM sessions ORDER BY created DESC').all().map(summary),stop:()=>db.close()};
+ return {importRequest,command,close,auditHistory,exportReturn,exportData,viewer,view,invite,join,arbiterView,arbiterCommand,updateMember,revoke,get:id=>({...summary(get(id)),...incidents(get(id)),members:members(id),audit:db.prepare('SELECT revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE session_id=? ORDER BY id DESC LIMIT 100').all(id)}),list:()=>db.prepare('SELECT * FROM sessions ORDER BY created DESC').all().map(summary),stop:()=>db.close()};
 }
 module.exports={openStore,HostError};

@@ -1,4 +1,5 @@
 'use strict';
+const {randomUUID}=require('node:crypto');
 const E=require('../vendor/chessking/core/engine.js');
 const T=require('../vendor/chessking/modules/teams/teams.js');
 const A=require('../vendor/chessking/modules/arbitration/arbitration.js');
@@ -26,6 +27,15 @@ function apply(payload,kind,cmd,actor="Organizador (Host)"){
   requireThat(individual&&r&&cmd.round===r.no,'Conferência indisponível.');
   if(op==='review'){requireThat(!A.reviewed(t,r),'Rodada já conferida.');A.review(t,r,actor,'Conferência no ChessKing Host.');}
   else A.reopen(t,r,cmd.reason);
+ }else if(op==='incident'){
+  requireThat(individual,'Ocorrências compatíveis com o Core são exclusivas de torneios individuais.');
+  requireThat(typeof cmd.description==='string'&&cmd.description.trim()&&cmd.description.length<=1000,'Informe a descrição (até 1.000 caracteres).');
+  requireThat(typeof cmd.category==='string'&&Object.hasOwn(A.TYPES,cmd.category),'Tipo de ocorrência inválido.');
+  requireThat(cmd.round===null||Number.isSafeInteger(cmd.round)&&t.rounds.some(r=>r.no===cmd.round),'Rodada inválida.');
+  A.incident(t,{id:randomUUID(),type:cmd.category,round:cmd.round,description:cmd.description});
+ }else if(op==='resolveIncident'){
+  requireThat(individual&&typeof cmd.id==='string'&&typeof cmd.reopen==='boolean','Ocorrência inválida.');
+  A.closeIncident(t,cmd.id,cmd.resolution,cmd.reopen);
  }else throw Error('Operação não implementada.');
  if(individual){A.diff(t,before);A.log(t,'Conectividade','Operação no Host: '+op,t.rounds.at(-1)?.no??null);A.get(t).operator=originalOperator;}
  return F.payload(d,kind,t.id);
