@@ -28,7 +28,7 @@ jobs:
       - name: Disponibilizar ZIP para download
         uses: actions/upload-artifact@v4
         with:
-          name: ChessKing-Host-v0.3.0-dev-windows-x64
+          name: ChessKing-Host-v0.3.1-dev-windows-x64
           path: dist/portable/
           if-no-files-found: error
           retention-days: 30
