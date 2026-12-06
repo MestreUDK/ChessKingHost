@@ -41,11 +41,13 @@ function openStore(filename){
  if(!columns.includes('actor'))db.exec("ALTER TABLE audit ADD COLUMN actor TEXT NOT NULL DEFAULT 'Organizador (Host)'");
  if(!columns.includes('actor_id'))db.exec('ALTER TABLE audit ADD COLUMN actor_id TEXT');
  if(!columns.includes('detail'))db.exec('ALTER TABLE audit ADD COLUMN detail TEXT');
- const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v;}catch(e){db.exec('ROLLBACK');throw e;}};
+ const listeners=new Set();let pending=null;
+ const subscribe=fn=>{listeners.add(fn);return ()=>listeners.delete(fn);};
+ const tx=fn=>{db.exec('BEGIN IMMEDIATE');pending=new Set();let v;try{v=fn();db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');pending=null;throw e;}const changed=pending;pending=null;for(const id of changed)for(const fn of [...listeners]){try{fn(id);}catch{/* A notification must never undo or misreport a committed transaction. */}}return v;};
  function get(id){const s=db.prepare('SELECT * FROM sessions WHERE id=?').get(id);if(!s)throw new HostError('Sessão não encontrada.',404);return s;}
  function summary(s){const p=projection(JSON.parse(s.payload),s.kind);return {id:s.id,revision:s.revision,state:s.state,created:s.created,updated:s.updated,viewer:!!s.viewer_hash,viewerGeneration:s.viewer_generation,viewerCodeExpires:s.viewer_code_expires,...p};}
  function check(s,revision){if(!Number.isSafeInteger(revision)||revision!==s.revision)throw new HostError('Revisão desatualizada. Atualize antes de alterar.',409);if(s.state!=='active')throw new HostError('Sessão encerrada.',409);}
- const audit=(id,r,op,actor='Organizador (Host)',actorId=null,detail=null)=>db.prepare('INSERT INTO audit(session_id,revision,at,action,actor,actor_id,detail) VALUES(?,?,?,?,?,?,?)').run(id,r,now(),op,actor,actorId,detail);
+ const audit=(id,r,op,actor='Organizador (Host)',actorId=null,detail=null)=>{db.prepare('INSERT INTO audit(session_id,revision,at,action,actor,actor_id,detail) VALUES(?,?,?,?,?,?,?)').run(id,r,now(),op,actor,actorId,detail);pending?.add(id);};
  async function importRequest(raw){const p=await F.verifyRequest(F.parse(raw));return tx(()=>{
   const old=db.prepare('SELECT * FROM sessions WHERE transfer_id=?').get(p.transferId);if(old){if(old.request!==F.serialize(p))throw new HostError('Identificador de envio já utilizado.',409);return summary(old);}
   if(db.prepare("SELECT id FROM sessions WHERE kind=? AND tournament_id=? AND state='active'").get(p.kind,p.tournamentId))throw new HostError('Já existe uma sessão ativa desta competição.',409);
@@ -75,9 +77,10 @@ function openStore(filename){
   db.prepare('DELETE FROM viewer_access WHERE expires<=?').run(now());
   if(db.prepare('SELECT COUNT(*) AS n FROM viewer_access WHERE session_id=?').get(s.id).n>=512)throw new HostError('Limite de acessos por código. Solicite o link ao organizador.',429);
   const token=secret(),expires=deadline(24);db.prepare('INSERT INTO viewer_access VALUES(?,?,?)').run(hash(token),s.id,expires);return {token,expires};});}
- function view(token){if(typeof token!=='string'||!(/^[A-Za-z0-9_-]{32}$/.test(token)||tokenPattern.test(token)))throw new HostError('Chave inválida ou revogada.',403);
+ function viewerSession(token){if(typeof token!=='string'||!(/^[A-Za-z0-9_-]{32}$/.test(token)||tokenPattern.test(token)))throw new HostError('Chave inválida ou revogada.',403);
   const s=token.length===32?db.prepare("SELECT * FROM sessions WHERE viewer_hash=? AND state='active'").get(hash(token)):db.prepare("SELECT s.* FROM sessions s JOIN viewer_access a ON s.id=a.session_id WHERE a.token_hash=? AND a.expires>? AND s.state='active' AND s.viewer_hash IS NOT NULL").get(hash(token),now());
-  if(!s)throw new HostError('Chave inválida ou revogada.',403);const p=projection(JSON.parse(s.payload),s.kind);p.games.forEach(g=>{delete g.advanceChoices;});return {revision:s.revision,...p};}
+  if(!s)throw new HostError('Chave inválida ou revogada.',403);return s;}
+ function view(token){const s=viewerSession(token);const p=projection(JSON.parse(s.payload),s.kind);p.games.forEach(g=>{delete g.advanceChoices;});return {revision:s.revision,...p};}
  function members(id){get(id);return db.prepare('SELECT id,name,first_table AS firstTable,last_table AS lastTable,created,invite_expires AS inviteExpires,joined,access_expires AS accessExpires,revoked,permissions,code_expires AS codeExpires FROM collaborators WHERE session_id=? ORDER BY created DESC').all(id).map(c=>({...c,permissions:JSON.parse(c.permissions),status:c.revoked?'revoked':(c.joined?c.accessExpires:c.inviteExpires)<=now()?'expired':c.joined?'joined':'pending'}));}
  function invite(id,revision,firstTable=null,lastTable=null,permissions=P.DEFAULT){return tx(()=>{const s=get(id);check(s,revision);
   const perms=P.scope(firstTable,lastTable,permissions,s.kind);
@@ -142,6 +145,14 @@ function openStore(filename){
  function revoke(id,revision,memberId){return tx(()=>{const s=get(id);check(s,revision);const c=db.prepare('SELECT * FROM collaborators WHERE id=? AND session_id=? AND revoked IS NULL').get(memberId,id);if(!c)throw new HostError('Convite ou colaborador não encontrado.',404);
   db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,code_hash=NULL,token_hash=NULL WHERE id=?').run(now(),memberId);
   db.prepare('UPDATE sessions SET revision=revision+1,updated=? WHERE id=?').run(now(),id);audit(id,revision+1,'invite-revoke','Organizador (Host)',null,memberId);return summary(get(id));});}
- return {importRequest,command,close,auditHistory,exportReturn,exportData,viewer,viewerJoin,view,invite,join,arbiterView,arbiterCommand,updateMember,revoke,get:id=>({...summary(get(id)),...incidents(get(id)),members:members(id),audit:db.prepare('SELECT revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE session_id=? ORDER BY id DESC LIMIT 100').all(id)}),list:()=>db.prepare('SELECT * FROM sessions ORDER BY created DESC').all().map(summary),stop:()=>db.close()};
+ function eventSession(role,token){
+  if(typeof token!=='string')throw new HostError('Acesso inválido, expirado ou revogado.',403);
+  let row;if(role==='viewer'){
+   if(/^[A-Za-z0-9_-]{32}$/.test(token))row=db.prepare("SELECT id FROM sessions WHERE viewer_hash=? AND state='active'").get(hash(token));
+   else if(tokenPattern.test(token))row=db.prepare("SELECT s.id FROM sessions s JOIN viewer_access a ON s.id=a.session_id WHERE a.token_hash=? AND a.expires>? AND s.state='active' AND s.viewer_hash IS NOT NULL").get(hash(token),now());
+  }else if(role==='arbiter'&&tokenPattern.test(token))row=db.prepare("SELECT s.id FROM sessions s JOIN collaborators c ON s.id=c.session_id WHERE c.token_hash=? AND c.revoked IS NULL AND c.access_expires>? AND s.state='active'").get(hash(token),now());
+  if(!row)throw new HostError('Acesso inválido, expirado ou revogado.',403);return row.id;
+ }
+ return {subscribe,eventSession,importRequest,command,close,auditHistory,exportReturn,exportData,viewer,viewerJoin,view,invite,join,arbiterView,arbiterCommand,updateMember,revoke,get:id=>({...summary(get(id)),...incidents(get(id)),members:members(id),audit:db.prepare('SELECT revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE session_id=? ORDER BY id DESC LIMIT 100').all(id)}),list:()=>db.prepare('SELECT * FROM sessions ORDER BY created DESC').all().map(summary),stop:()=>{listeners.clear();db.close();}};
 }
 module.exports={openStore,HostError};

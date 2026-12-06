@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 function el(tag,text,cls){const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;}
 function btn(label,fn,secondary=false){const b=el('button',label,secondary?'secondary':'');b.type='button';b.addEventListener('click',fn);return b;}
 function msg(target,text,error=false){target.textContent=text;target.className=error?'error':'success';}
-async function api(path,options={}){const r=await fetch('/api/v1'+path,{cache:'no-store',...options});const data=await r.json();if(!r.ok){const e=Error(data.error||'Falha na comunicação.');e.status=r.status;throw e;}return data;}
+async function api(path,options={}){const r=await fetch('/api/v1'+path,{cache:'no-store',...((!options.method||options.method==='GET')&&typeof AbortSignal.timeout==='function'?{signal:AbortSignal.timeout(12000)}:{}),...options});const data=await r.json();if(!r.ok){const e=Error(data.error||'Falha na comunicação.');e.status=r.status;throw e;}return data;}
 function table(headers,rows){const wrap=el('div',undefined,'table-wrap'),t=el('table'),head=el('thead'),hr=el('tr');headers.forEach(h=>hr.append(el('th',h)));head.append(hr);t.append(head);const body=el('tbody');rows.forEach(row=>{const tr=el('tr');row.forEach(v=>tr.append(el('td',String(v??'—'))));body.append(tr);});t.append(body);wrap.append(t);return wrap;}
 const permissionLabels={result:'Lançar resultados pendentes',correct:'Corrigir resultados registrados',advance:'Decidir avanço em eliminatórias',review:'Conferir rodada',reopen:'Reabrir conferência',generate:'Gerar próxima rodada',incident:'Registrar ocorrências',resolveIncident:'Resolver ou reabrir ocorrências'};
 const permissionText=p=>p?.length?p.map(k=>permissionLabels[k]||k).join(' · '):'Somente consulta';
@@ -31,3 +31,19 @@ function incidentDialog(s,command,record=null){
 // Theme uses the Core palette; local preference is independent of tournament data.
 function initTheme(){const key='chessking-host-theme';let theme='light';try{theme=localStorage.getItem(key)==='dark'?'dark':'light';}catch{}const button=$('theme');if(!button)return;function apply(){document.documentElement.dataset.theme=theme;button.textContent=theme==='dark'?'☀ Claro':'☾ Escuro';button.setAttribute('aria-label',theme==='dark'?'Ativar tema claro':'Ativar tema escuro');}apply();button.addEventListener('click',()=>{theme=theme==='dark'?'light':'dark';apply();try{localStorage.setItem(key,theme);}catch{}});}
 initTheme();
+
+// Authenticated SSE via fetch: no token in URLs, cookies or EventSource query strings.
+// Events invalidate the local snapshot; a fresh authenticated GET is authoritative.
+function liveSync({headers,refresh,onRevoked=()=>{},onState=()=>{},onDenied=()=>{}}){
+ let active=false,epoch=0,controller=null,tick=null,retry=null,work=null,watch=null,connected=false,pending=false,working=false,lastRead=0,delay=2000;
+ const state=v=>{if(connected!==v){connected=v;onState(v);}};
+ function queue(g){if(!active||g!==epoch)return;pending=true;if(working||work)return;work=setTimeout(async()=>{work=null;if(!active||g!==epoch)return;working=true;pending=false;try{if(await refresh()===false)pending=true;else lastRead=Date.now();}catch{lastRead=Date.now();}finally{if(g===epoch){working=false;if(pending)queue(g);}}},150);}
+ function stop(){active=false;epoch++;controller?.abort();controller=null;clearInterval(tick);clearTimeout(retry);clearTimeout(work);clearTimeout(watch);tick=retry=work=watch=null;pending=working=false;state(false);}
+ function start(){stop();active=true;const g=epoch;lastRead=Date.now();delay=2000;queue(g);tick=setInterval(()=>{if(!connected||Date.now()-lastRead>=30000)queue(g);},3000);open(g);}
+ async function open(g){if(!active||g!==epoch)return;const ac=new AbortController();controller=ac;const arm=()=>{clearTimeout(watch);watch=setTimeout(()=>ac.abort(),40000);};arm();
+  try{const r=await fetch('/api/v1/events',{cache:'no-store',headers:{Accept:'text/event-stream',...headers()},signal:ac.signal});if(!r.ok||!r.body||!r.headers.get('content-type')?.startsWith('text/event-stream')){if(r.status===403&&g===epoch&&active){await onDenied();queue(g);}throw Error('Canal indisponível');}
+   const reader=r.body.getReader(),decoder=new TextDecoder();let buffer='';try{for(;;){const {done,value}=await reader.read();if(done||g!==epoch||!active)break;arm();buffer+=decoder.decode(value,{stream:true});if(buffer.length>65536)throw Error('Evento inválido');let end;while((end=buffer.indexOf('\n\n'))>=0){const event=buffer.slice(0,end);buffer=buffer.slice(end+2);const kind=event.split('\n').find(x=>x.startsWith('event: '))?.slice(7);if(kind==='revoked'){onRevoked();return;}if(kind==='ready'||kind==='change'||kind==='ping'){state(true);delay=2000;if(kind!=='ping')queue(g);}}}}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+  }catch{/* polling remains active when the stream is unavailable */}finally{if(g===epoch&&active){clearTimeout(watch);watch=null;state(false);queue(g);retry=setTimeout(()=>open(g),delay);delay=Math.min(delay*2,30000);}}
+ }
+ return {start,stop,connected:()=>connected,refreshNow:()=>queue(epoch)};
+}

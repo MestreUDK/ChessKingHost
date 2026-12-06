@@ -4,6 +4,7 @@ const {randomBytes}=require('node:crypto');
 const {HostError}=require('./database');
 const {B}=require('./core');
 const {matrix}=require('./qr');
+const {createEvents}=require('./events');
 const root=path.join(__dirname,'..','frontend');
 const ips=()=>Object.values(os.networkInterfaces()).flat().filter(x=>x&&x.family==='IPv4'&&!x.internal).map(x=>x.address);
 const staticFiles={'/style.css':['style.css','text/css; charset=utf-8'],'/app.js':['app.js','text/javascript; charset=utf-8'],'/viewer.js':['viewer.js','text/javascript; charset=utf-8'],'/common.js':['common.js','text/javascript; charset=utf-8'],'/arbiter.js':['arbiter.js','text/javascript; charset=utf-8']};
@@ -12,8 +13,9 @@ function send(res,status,body,type='application/json; charset=utf-8',extra={}){r
 function file(res,name,type){send(res,200,fs.readFileSync(path.join(root,name)),type);}
 async function body(req,limit=65536){if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))throw new HostError('Content-Type deve ser application/json.',415);if(Number(req.headers['content-length'])>limit){req.resume();throw new HostError('Arquivo acima do limite.',413);}const chunks=[];let size=0;for await(const c of req){size+=c.length;if(size>limit){req.resume();throw new HostError('Arquivo acima do limite.',413);}chunks.push(c);}return Buffer.concat(chunks).toString('utf8');}
 async function json(req){try{const o=JSON.parse(await body(req));if(!o||typeof o!=='object'||Array.isArray(o))throw Error();return o;}catch(e){if(e instanceof HostError)throw e;throw new HostError('JSON inválido.');}}
-function createServer(store,{admin=true,lanPort=null,lanAddress=null}={}){
+function createServer(store,{admin=true,lanPort=null,lanAddress=null,eventOptions={}}={}){
  const csrf=randomBytes(32).toString('base64url');
+ const events=createEvents(store,eventOptions);
  // Per-address fixed windows; bounded memory even on an untrusted LAN.
  const limits=new Map();
  function limit(req,kind,max,global=false){const now=Date.now(),key=kind+':'+(global?'all':req.socket.remoteAddress);let v=limits.get(key);
@@ -32,7 +34,14 @@ function createServer(store,{admin=true,lanPort=null,lanAddress=null}={}){
   if(method==='GET'&&p==='/display'&&!admin)return file(res,'viewer.html','text/html; charset=utf-8');
   if(method==='GET'&&p==='/arbiter'&&!admin)return file(res,'arbiter.html','text/html; charset=utf-8');
   if(method==='GET'&&Object.hasOwn(staticFiles,p)&&(!admin?p!=='/app.js':!['/viewer.js','/arbiter.js'].includes(p)))return file(res,...staticFiles[p]);
-  if(method==='GET'&&p==='/api/v1/health')return send(res,200,{service:'ChessKing Host',version:'0.3.0-dev',core:'3.1.1',mode:admin?'admin':'viewer'});
+  if(method==='GET'&&p==='/api/v1/health')return send(res,200,{service:'ChessKing Host',version:'0.3.1-dev',core:'3.1.1',mode:admin?'admin':'viewer'});
+  if(method==='GET'&&p==='/api/v1/events'){
+   if(u.search)throw new HostError('Não envie credenciais na URL.',400);
+   let id=null,authorize=null;
+   if(admin){if(req.headers['x-chessking-csrf']!==csrf)throw new HostError('Credencial inválida.',403);}
+   else{const role=req.headers['x-chessking-role'],token=bearer(req);if(!['viewer','arbiter'].includes(role))throw new HostError('Papel inválido.',403);authorize=()=>store.eventSession(role,token);id=protectedRead(req,authorize);}
+   if(!events.connect(req,res,{id,authorize,headers}))throw new HostError('Limite de conexões em tempo real. Use a consulta periódica.',429);return;
+  }
   if(!admin){
    if(method==='GET'&&p==='/api/v1/view')return send(res,200,protectedRead(req,()=>store.view(bearer(req))));
    if(method==='POST'&&p==='/api/v1/view/join'){if(req.headers.origin!==`http://${host}`)throw new HostError('Origem não autorizada.',403);limit(req,'viewer-join',20);limit(req,'viewer-short-join',120,true);const b=await json(req);return send(res,201,protectedRead(req,()=>store.viewerJoin(b.code)));}
@@ -51,6 +60,8 @@ function createServer(store,{admin=true,lanPort=null,lanAddress=null}={}){
   if(m){const [,id,action]=m;if(method==='GET'&&!action)return send(res,200,store.get(id));if(method==='GET'&&action==='audit')return send(res,200,store.auditHistory(id,{before:u.searchParams.has('before')?Number(u.searchParams.get('before')):null,action:u.searchParams.get('action')??'',query:u.searchParams.get('q')??''}));if(method==='GET'&&['backup','standings','rounds'].includes(action)){const ext=action==='backup'?'json':'csv',label={backup:'backup',standings:'classificacao',rounds:'rodadas'}[action];return send(res,200,store.exportData(id,action),ext==='json'?'application/json; charset=utf-8':'text/csv; charset=utf-8',{'Content-Disposition':`attachment; filename="chessking-${id}-${label}.${ext}"`});}if(method==='GET'&&action==='return')return send(res,200,await store.exportReturn(id),'application/json; charset=utf-8',{'Content-Disposition':`attachment; filename="chessking-${id}-retorno.json"`});if(method==='POST'){const b=await json(req);if(action==='command')return send(res,200,store.command(id,b.revision,b.command??{}));if(action==='close')return send(res,200,store.close(id,b.revision));if(action==='member')return send(res,200,store.updateMember(id,b.revision,b.memberId??'',b.firstTable,b.lastTable,b.permissions));if(action==='invite'||action==='revoke'){if(action==='invite'&&!lanPort)throw new HostError('Inicie em modo rede para criar convites.');if(action==='revoke')return send(res,200,store.revoke(id,b.revision,b.memberId??''));const invite=store.invite(id,b.revision,b.firstTable??null,b.lastTable??null,b.permissions);const links=ips().map(ip=>{const base=`http://${ip}:${lanPort}`,url=base+'/arbiter#'+invite.token;return {base,url,matrix:matrix(url)};});return send(res,200,{...invite,links});}if(action==='viewer'){if(!lanPort)throw new HostError('Inicie o Host com --lan para habilitar a visualização.');if(typeof b.enabled!=='boolean')throw new HostError('Estado inválido.');const r=store.viewer(id,b.revision,b.enabled);const links=r.token?ips().map(ip=>{const base=`http://${ip}:${lanPort}`,url=base+'/#'+r.token,display=base+'/display#'+r.token;return {base,url,display,matrix:matrix(url),displayMatrix:matrix(display)};}):[];return send(res,200,{...r,links});}}}
   throw new HostError('Recurso não encontrado.',404);
  }catch(e){if(!res.headersSent&&!res.destroyed)send(res,e.status||400,{error:e.message||'Falha na operação.'});}});
+ server.closeEvents=()=>events.close();
+ const close=server.close.bind(server);server.close=(...args)=>{events.close();return close(...args);};
  server.requestTimeout=30000;server.headersTimeout=10000;server.maxHeadersCount=60;return server;
 }
 module.exports={createServer,ips};
