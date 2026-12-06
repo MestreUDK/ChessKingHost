@@ -37,6 +37,8 @@ function openStore(filename){
  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS viewer_code_idx ON sessions(viewer_code_hash) WHERE viewer_code_hash IS NOT NULL;
  CREATE TABLE IF NOT EXISTS viewer_access(token_hash TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id),expires TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS viewer_access_session ON viewer_access(session_id);`);
+ if(!sessionColumns.includes('round_revision'))db.exec('ALTER TABLE sessions ADD COLUMN round_revision INTEGER NOT NULL DEFAULT 0');
+ db.exec(`CREATE TABLE IF NOT EXISTS game_revisions(session_id TEXT NOT NULL REFERENCES sessions(id),round INTEGER NOT NULL,game INTEGER NOT NULL,board INTEGER NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(session_id,round,game,board));`);
  const columns=db.prepare('PRAGMA table_info(audit)').all().map(c=>c.name);
  if(!columns.includes('actor'))db.exec("ALTER TABLE audit ADD COLUMN actor TEXT NOT NULL DEFAULT 'Organizador (Host)'");
  if(!columns.includes('actor_id'))db.exec('ALTER TABLE audit ADD COLUMN actor_id TEXT');
@@ -45,8 +47,21 @@ function openStore(filename){
  const subscribe=fn=>{listeners.add(fn);return ()=>listeners.delete(fn);};
  const tx=fn=>{db.exec('BEGIN IMMEDIATE');pending=new Set();let v;try{v=fn();db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');pending=null;throw e;}const changed=pending;pending=null;for(const id of changed)for(const fn of [...listeners]){try{fn(id);}catch{/* A notification must never undo or misreport a committed transaction. */}}return v;};
  function get(id){const s=db.prepare('SELECT * FROM sessions WHERE id=?').get(id);if(!s)throw new HostError('Sessão não encontrada.',404);return s;}
- function summary(s){const p=projection(JSON.parse(s.payload),s.kind);return {id:s.id,revision:s.revision,state:s.state,created:s.created,updated:s.updated,viewer:!!s.viewer_hash,viewerGeneration:s.viewer_generation,viewerCodeExpires:s.viewer_code_expires,...p};}
+ function summary(s){const p=editableProjection(s);return {id:s.id,revision:s.revision,state:s.state,created:s.created,updated:s.updated,viewer:!!s.viewer_hash,viewerGeneration:s.viewer_generation,viewerCodeExpires:s.viewer_code_expires,...p};}
  function check(s,revision){if(!Number.isSafeInteger(revision)||revision!==s.revision)throw new HostError('Revisão desatualizada. Atualize antes de alterar.',409);if(s.state!=='active')throw new HostError('Sessão encerrada.',409);}
+ // A round-wide barrier invalidates every outstanding result after generation/review/reopen.
+ function editableProjection(s){const p=projection(JSON.parse(s.payload),s.kind),versions=new Map(db.prepare('SELECT game,board,revision FROM game_revisions WHERE session_id=? AND round=?').all(s.id,p.round).map(x=>[`${x.game}:${x.board}`,x.revision]));for(const g of p.games)g.gameRevision=Math.max(s.round_revision,versions.get(`${g.game}:${g.board??-1}`)??0);return p;}
+ const matchCommand=(s,cmd)=>cmd?.type==='result'||cmd?.type==='advance';
+ function checkCommand(s,revision,cmd){
+  if(!matchCommand(s,cmd)||cmd.gameRevision===undefined){check(s,revision);return;}
+  if(s.state!=='active')throw new HostError('Sessão encerrada.',409);
+  if(!Number.isSafeInteger(revision)||revision<0||revision>s.revision||!Number.isSafeInteger(cmd.gameRevision)||cmd.gameRevision<0||cmd.gameRevision>revision)throw new HostError('Revisão desatualizada ou inválida.',409);
+  const p=editableProjection(s),g=p.games.find(g=>g.game===cmd.game&&(s.kind==='individual'?cmd.board===undefined:g.board===cmd.board));
+  if(cmd.round!==p.round||!g?.black)throw new HostError('Rodada ou partida alterada. Confira os dados atuais.',409);
+  if(p.reviewed)throw new HostError('Rodada conferida e protegida. Reabra antes de alterar.',409);
+  if(g.gameRevision!==cmd.gameRevision)throw new HostError('Esta partida ou a proteção da rodada mudou. Confira o resultado atual antes de salvar.',409);
+ }
+ function recordRevision(s,cmd){const revision=s.revision+1;if(matchCommand(s,cmd))db.prepare('INSERT INTO game_revisions(session_id,round,game,board,revision) VALUES(?,?,?,?,?) ON CONFLICT(session_id,round,game,board) DO UPDATE SET revision=excluded.revision').run(s.id,cmd.round,cmd.game,s.kind==='team'?cmd.board:-1,revision);else if(['generate','review','reopen'].includes(cmd.type))db.prepare('UPDATE sessions SET round_revision=? WHERE id=?').run(revision,s.id);}
  const audit=(id,r,op,actor='Organizador (Host)',actorId=null,detail=null)=>{db.prepare('INSERT INTO audit(session_id,revision,at,action,actor,actor_id,detail) VALUES(?,?,?,?,?,?,?)').run(id,r,now(),op,actor,actorId,detail);pending?.add(id);};
  async function importRequest(raw){const p=await F.verifyRequest(F.parse(raw));return tx(()=>{
   const old=db.prepare('SELECT * FROM sessions WHERE transfer_id=?').get(p.transferId);if(old){if(old.request!==F.serialize(p))throw new HostError('Identificador de envio já utilizado.',409);return summary(old);}
@@ -63,7 +78,7 @@ function openStore(filename){
   const clauses=['session_id=?'],args=[id];if(before!==null){clauses.push('id<?');args.push(before);}if(action){clauses.push('action=?');args.push(action);}if(query.trim()){clauses.push("instr(lower(coalesce(actor,'')||' '||action||' '||coalesce(detail,'')||' '||coalesce(actor_id,'')),lower(?))>0");args.push(query.trim());}
   const rows=db.prepare('SELECT id,revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE '+clauses.join(' AND ')+' ORDER BY id DESC LIMIT 101').all(...args);const page=rows.slice(0,100);return {rows:page,nextBefore:rows.length>100?page.at(-1).id:null,actions:db.prepare('SELECT DISTINCT action FROM audit WHERE session_id=? ORDER BY action').all(id).map(x=>x.action)};
  }
- function command(id,revision,cmd){return tx(()=>{const s=get(id);check(s,revision);const updated=apply(JSON.parse(s.payload),s.kind,cmd);db.prepare('UPDATE sessions SET payload=?,revision=revision+1,updated=? WHERE id=?').run(JSON.stringify(updated),now(),id);audit(id,revision+1,cmd.type,'Organizador (Host)',null,commandDetail(s,cmd,updated));return summary(get(id));});}
+ function command(id,revision,cmd){return tx(()=>{const s=get(id);checkCommand(s,revision,cmd);const updated=apply(JSON.parse(s.payload),s.kind,cmd);db.prepare('UPDATE sessions SET payload=?,revision=revision+1,updated=? WHERE id=?').run(JSON.stringify(updated),now(),id);recordRevision(s,cmd);audit(id,s.revision+1,cmd.type,'Organizador (Host)',null,commandDetail(s,cmd,updated));return summary(get(id));});}
  function close(id,revision){return tx(()=>{const s=get(id);check(s,revision);db.prepare("UPDATE sessions SET state='closed',viewer_hash=NULL,viewer_code_hash=NULL,viewer_code_expires=NULL,viewer_generation=NULL,revision=revision+1,updated=? WHERE id=?").run(now(),id);db.prepare('UPDATE collaborators SET revoked=?,invite_hash=NULL,code_hash=NULL,token_hash=NULL WHERE session_id=? AND revoked IS NULL').run(now(),id);db.prepare('DELETE FROM viewer_access WHERE session_id=?').run(id);audit(id,revision+1,'close');return summary(get(id));});}
  async function exportReturn(id){const s=get(id);if(s.state!=='closed')throw new HostError('Encerre a sessão antes de exportar o retorno.',409);return F.serialize(await F.createReturn(F.parse(s.request),JSON.parse(s.payload)));}
  function exportData(id,format){const s=get(id);if(!['backup','standings','rounds'].includes(format))throw new HostError('Exportação inválida.');return X[format](JSON.parse(s.payload),s.kind);}
@@ -103,8 +118,8 @@ function openStore(filename){
   const c=db.prepare('SELECT * FROM collaborators WHERE token_hash=? AND revoked IS NULL AND access_expires>?').get(hash(token),now());if(!c)throw new HostError('Acesso inválido, expirado ou revogado.',403);
   const s=get(c.session_id);if(s.state!=='active')throw new HostError('Sessão encerrada.',403);return {c,s};}
  const allowedTable=(c,g)=>!!g?.black&&Number.isSafeInteger(Number(g.table))&&(c.first_table===null||Number(g.table)>=c.first_table&&Number(g.table)<=c.last_table);
- function arbiterView(token){const {c,s}=authenticated(token),p=projection(JSON.parse(s.payload),s.kind),permissions=P.read(c,s.kind);p.games=p.games.filter(g=>allowedTable(c,g)).map(g=>{if(!permissions.includes('advance'))delete g.advanceChoices;return g;});return {revision:s.revision,...p,...(permissions.some(k=>['incident','resolveIncident'].includes(k))?incidents(s):{}),member:{id:c.id,name:c.name,firstTable:c.first_table,lastTable:c.last_table,expires:c.access_expires,permissions}};}
- function arbiterCommand(token,revision,cmd){return tx(()=>{const {c,s}=authenticated(token);check(s,revision);
+ function arbiterView(token){const {c,s}=authenticated(token),p=editableProjection(s),permissions=P.read(c,s.kind);p.games=p.games.filter(g=>allowedTable(c,g)).map(g=>{if(!permissions.includes('advance'))delete g.advanceChoices;return g;});return {revision:s.revision,...p,...(permissions.some(k=>['incident','resolveIncident'].includes(k))?incidents(s):{}),member:{id:c.id,name:c.name,firstTable:c.first_table,lastTable:c.last_table,expires:c.access_expires,permissions}};}
+ function arbiterCommand(token,revision,cmd){return tx(()=>{const {c,s}=authenticated(token);checkCommand(s,revision,cmd);
   const perms=P.read(c,s.kind),has=p=>perms.includes(p),deny=()=>{throw new HostError('Operação não autorizada pelas permissões do árbitro (por padrão, somente resultados pendentes).',403);};
   const p=projection(JSON.parse(s.payload),s.kind);let clean,detail;
   if(!cmd||!['result','advance','review','reopen','generate','incident','resolveIncident'].includes(cmd.type))deny();
@@ -136,7 +151,7 @@ function openStore(filename){
   const actor=`${c.name} (Árbitro ${c.id.slice(0,8)})`;
   const updated=apply(JSON.parse(s.payload),s.kind,clean,actor);
   db.prepare('UPDATE sessions SET payload=?,revision=revision+1,updated=? WHERE id=?').run(JSON.stringify(updated),now(),s.id);
-  audit(s.id,revision+1,'arbiter-'+cmd.type,c.name,c.id,detail??commandDetail(s,clean,updated));return arbiterView(token);});}
+  recordRevision(s,clean);audit(s.id,s.revision+1,'arbiter-'+cmd.type,c.name,c.id,detail??commandDetail(s,clean,updated));return arbiterView(token);});}
  function updateMember(id,revision,memberId,firstTable,lastTable,permissions){return tx(()=>{const s=get(id);check(s,revision);const c=db.prepare('SELECT * FROM collaborators WHERE id=? AND session_id=? AND revoked IS NULL').get(memberId,id);if(!c)throw new HostError('Convite ou colaborador não encontrado.',404);
   if((c.joined?c.access_expires:c.invite_expires)<=now())throw new HostError('Acesso expirado. Crie um novo convite.',409);
   const perms=P.scope(firstTable,lastTable,permissions,s.kind),previous={firstTable:c.first_table,lastTable:c.last_table,permissions:P.read(c,s.kind)};

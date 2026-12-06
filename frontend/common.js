@@ -8,10 +8,45 @@ function table(headers,rows){const wrap=el('div',undefined,'table-wrap'),t=el('t
 const permissionLabels={result:'Lançar resultados pendentes',correct:'Corrigir resultados registrados',advance:'Decidir avanço em eliminatórias',review:'Conferir rodada',reopen:'Reabrir conferência',generate:'Gerar próxima rodada',incident:'Registrar ocorrências',resolveIncident:'Resolver ou reabrir ocorrências'};
 const permissionText=p=>p?.length?p.map(k=>permissionLabels[k]||k).join(' · '):'Somente consulta';
 const results=['1-0','½-½','0-1','1F-0F','0F-1F','0F-0F'];
-function renderProjection(node,s,edit,canEdit=()=>true,canAdvance=()=>true){node.replaceChildren(el('h2',s.name),el('p',`${s.kind==='team'?'Equipes':'Individual'} · ${s.format} · Rodada ${s.round||'—'} · Revisão ${s.revision}${s.finished?' · Competição concluída':''}${s.reviewed?' · Rodada conferida':''}`),el('h3','Última rodada'));
- if(!s.games.length)node.append(el('p','Nenhuma rodada gerada.'));
- for(const g of s.games){const box=el('div',undefined,'game');box.append(el('strong',`${g.table==='Folga'?'Folga':'Mesa '+g.table} · ${g.white}${g.black?' × '+g.black:''}`),el('p',`Resultado: ${g.result??'Pendente'}${g.advance?' · Avança: '+g.advance:''}`));if(edit&&g.black&&!s.reviewed&&canEdit(g)){const row=el('div',undefined,'row');const sel=el('select');sel.setAttribute('aria-label','Resultado mesa '+g.table);const none=el('option','Selecione o resultado');none.value='';sel.append(none);for(const value of results.filter(x=>!s.knockout||x!=='0F-0F')){const o=el('option',value);o.value=value;sel.append(o);}sel.value=g.result||'';sel.dataset.saved=sel.value;row.append(sel,btn('Salvar',()=>{if(!sel.value||sel.value===g.result)return;if(g.result&&!confirm('Corrigir o resultado já registrado?'))return;edit({type:'result',round:s.round,game:g.game,board:g.board,result:sel.value,confirm:!!g.result});}));box.append(row);}if(edit&&g.black&&!s.reviewed&&canAdvance(g)){for(const c of g.advanceChoices||[])box.append(btn('Avança: '+c.name,()=>{if(g.advance&&!confirm('Corrigir decisão de avanço?'))return;edit({type:'advance',round:s.round,game:g.game,advance:c.id,confirm:!!g.advance});},true));}node.append(box);}
- node.append(el('h3','Classificação'),table(s.kind==='team'?['Pos.','Equipe','PC','PT']:['Pos.','Jogador','Pontos'],s.standings.map(p=>s.kind==='team'?[p.position,p.name,p.points,p.boards]:[p.position,p.name,p.points])));
+// Keep the actual select and button nodes mounted for unchanged matches, including
+// while the native mobile picker is open. Only changed cards are replaced.
+const projectionViews=new WeakMap();
+const gameKey=(s,g)=>JSON.stringify([s.round,g.game,g.board??-1]);
+const hasResultDraft=node=>Array.from(node.querySelectorAll('select[data-saved]')).some(x=>x.value!==x.dataset.saved);
+function discardResultDrafts(node){for(const x of node.querySelectorAll('select[data-saved]')){x.value=x.dataset.saved;x.dispatchEvent(new Event('change'));}}
+function renderProjection(node,s,edit,canEdit=()=>true,canAdvance=()=>true){
+ const identity=JSON.stringify([s.id??s.member?.id??'viewer',s.kind]);
+ let v=projectionViews.get(node);
+ if(!v||v.identity!==identity||!node.contains(v.games)){
+  v={identity,title:el('h2'),info:el('p'),warning:el('div'),games:el('div'),standings:el('div'),entries:new Map()};projectionViews.set(node,v);
+  v.warning.setAttribute('role','status');v.warning.hidden=true;
+  node.replaceChildren(v.title,v.info,el('h3','Última rodada'),v.warning,v.games,el('h3','Classificação'),v.standings);
+ }
+ v.title.textContent=s.name;v.info.textContent=`${s.kind==='team'?'Equipes':'Individual'} · ${s.format} · Rodada ${s.round||'—'} · Revisão ${s.revision}${s.finished?' · Competição concluída':''}${s.reviewed?' · Rodada conferida':''}`;
+ const lost=[],keys=new Set();let cursor=v.games.firstChild;
+ for(const g of s.games){
+  const key=gameKey(s,g),editable=!!(edit&&g.black&&!s.reviewed&&canEdit(g)),advance=!!(edit&&g.black&&!s.reviewed&&canAdvance(g)),signature=JSON.stringify([g,editable,advance,!!s.knockout]);keys.add(key);
+  let entry=v.entries.get(key);
+  if(!entry||entry.signature!==signature){
+   if(entry&&hasResultDraft(entry.box)){
+    const sel=entry.box.querySelector('select[data-saved]');if(sel.value!==g.result)lost.push(`Mesa ${g.table}: seleção ${sel.value||'vazia'} não salva; a partida ou sua autorização mudou. Confira o resultado oficial e selecione novamente.`);
+   }
+   const box=el('div',undefined,'game');const next={box,signature,edit,table:g.table};
+   box.append(el('strong',`${g.table==='Folga'?'Folga':'Mesa '+g.table} · ${g.white}${g.black?' × '+g.black:''}`),el('p',`Resultado: ${g.result??'Pendente'}${g.advance?' · Avança: '+g.advance:''}`));
+   if(editable){const row=el('div',undefined,'row'),sel=el('select');sel.setAttribute('aria-label','Resultado mesa '+g.table);const none=el('option','Selecione o resultado');none.value='';sel.append(none);for(const value of results.filter(x=>!s.knockout||x!=='0F-0F')){const o=el('option',value);o.value=value;sel.append(o);}sel.value=g.result||'';sel.dataset.saved=sel.value;
+    const save=btn('Salvar',()=>{if(!sel.value||sel.value===g.result)return;if(g.result&&!confirm('Corrigir o resultado já registrado?'))return;next.edit({type:'result',round:s.round,game:g.game,board:g.board,result:sel.value,confirm:!!g.result,gameRevision:g.gameRevision});});
+    const hint=el('small');const update=()=>{const dirty=sel.value!==sel.dataset.saved;hint.textContent=dirty?'Seleção ainda não salva.':'';save.disabled=!sel.value||!dirty;};sel.addEventListener('change',update);update();row.append(sel,save);box.append(row,hint);
+   }
+   if(advance)for(const c of g.advanceChoices||[])box.append(btn('Avança: '+c.name,()=>{if(g.advance&&!confirm('Corrigir decisão de avanço?'))return;next.edit({type:'advance',round:s.round,game:g.game,advance:c.id,confirm:!!g.advance,gameRevision:g.gameRevision});},true));
+   if(entry){if(cursor===entry.box)cursor=box;entry.box.replaceWith(box);}entry=next;v.entries.set(key,entry);
+  }
+  // Refresh the command callback (global revision) without recreating the controls.
+  entry.edit=edit;if(entry.box!==cursor)v.games.insertBefore(entry.box,cursor);cursor=entry.box.nextSibling;
+ }
+ for(const [key,entry] of v.entries)if(!keys.has(key)){if(hasResultDraft(entry.box))lost.push(`Mesa ${entry.table}: seleção ${entry.box.querySelector('select[data-saved]').value||'vazia'} não salva; rodada ou escopo de mesas alterado. Confira os dados atuais.`);entry.box.remove();v.entries.delete(key);}
+ if(!s.games.length){if(!v.empty){v.empty=el('p','Nenhuma rodada gerada.');v.games.append(v.empty);}}else if(v.empty){v.empty.remove();v.empty=null;}
+ if(lost.length){v.warning.hidden=false;v.warning.replaceChildren(...lost.map(text=>el('p',text,'error')),btn('Dispensar aviso',()=>{v.warning.hidden=true;v.warning.replaceChildren();},true));}
+ v.standings.replaceChildren(table(s.kind==='team'?['Pos.','Equipe','PC','PT']:['Pos.','Jogador','Pontos'],s.standings.map(p=>s.kind==='team'?[p.position,p.name,p.points,p.boards]:[p.position,p.name,p.points])));
 }
 
 // A single set of interface components is used by organizer and arbitrator.

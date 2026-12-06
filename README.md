@@ -1,13 +1,13 @@
 # ♞ ChessKing Host
 
-**v0.3.1-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
+**v0.4.0-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
 
 Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessKing/). Nesta versão de desenvolvimento, importa uma competição individual ou coletiva, guarda a sessão em SQLite e disponibiliza um painel de administração local. Não substitui o Core; não usa Discloud, Supabase nem serviços externos.
 
 ## Recursos disponíveis
 
 - Importação de `ChessKingTransfer` v1 com validação SHA-256 do envio, usando exatamente os módulos do Core v3.1.1.
-- Sessões persistentes, revisão por sessão, gravação transacional, rejeição de envios duplicados ativos, histórico das operações e recuperação após reinício.
+- Sessões persistentes, revisão por sessão e por partida, gravação transacional, rejeição de envios duplicados ativos, histórico das operações e recuperação após reinício.
 - Painel do organizador: geração automática de rodadas, resultados da última rodada, decisões de avanço, conferência/reabertura individual e classificação resumida. Correções exigem confirmação; conferências existentes continuam protegidas.
 - Central de exportações sempre disponível: backup JSON do torneio, classificação CSV e resultados de todas as rodadas CSV, sem encerrar a sessão. O backup é uma cópia independente, não substitui automaticamente o torneio original nem contém o banco de sessões ou credenciais.
 - Encerramento e exportação do retorno JSON compatível com o Core. O retorno preserva a identidade original; o Core verifica o recibo e a revisão original. Não se altera o cadastro permanente.
@@ -16,7 +16,7 @@ Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessK
 
 ## Executar no Windows — pacote portátil (x64)
 
-Baixe o artefato **ChessKing-Host-v0.3.1-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
+Baixe o artefato **ChessKing-Host-v0.4.0-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
 
 O banco permanece em `data/chessking-host.db` dentro da pasta do aplicativo. Para atualizar, pare o Host e preserve a pasta `data/` inteira; faça uma cópia de segurança. Não envie dados ao GitHub. O pacote não é assinado digitalmente e pode provocar avisos do Windows; baixe apenas do repositório confiável. A distribuição portátil é experimental.
 
@@ -48,7 +48,7 @@ npm test
 1. Inicie no modo 2 (`--lan`), em uma rede privada confiável, e importe um torneio fictício. Gere a rodada no painel local.
 2. Em **Sessão colaborativa**, escolha **Criar convite — todas as mesas** ou **intervalo de mesas** e marque as permissões desejadas. O painel de compartilhamento oculta as credenciais por padrão. Use Mostrar, Copiar ou Exibir QR Code (gerado localmente; pode baixar PNG). Também é possível fornecer o endereço `http://IP-DO-HOST:8081/arbiter` e o código curto, por exemplo `CK-7K3M-9T2H`, válido por 15 minutos. Use o endereço correspondente à rede do árbitro. Não compartilhe publicamente.
 3. No celular conectado à mesma rede, abra o link, informe seu nome/apelido e ingresse. O código curto pode ser digitado com letras minúsculas e sem o hífen entre os grupos. Link, QR Code e código curto representam o mesmo convite: o primeiro ingresso invalida todos os formatos. O link longo continua válido por duas horas se o código curto expirar. O nome não é a credencial; homônimos têm IDs diferentes.
-4. Na lista de mesas autorizadas, escolha o resultado e pressione **Salvar**. Aguarde a confirmação do Host. O organizador recebe uma notificação logo após a gravação e consulta os dados atualizados; seleções ainda não salvas podem adiar a atualização visual. Se houver conflito de revisão, confira a informação atual e selecione novamente. Mesmo mesas distintas podem entrar em conflito nesta versão (revisão global).
+4. Na lista de mesas autorizadas, escolha o resultado e pressione **Salvar**. Aguarde a confirmação do Host. O organizador recebe uma notificação logo após a gravação e consulta os dados atualizados; a seleção de uma mesa é preservada durante alterações de outras mesas. Se a própria partida ou a proteção da rodada mudar, um aviso solicita a revisão do resultado. Resultados de mesas diferentes podem ser gravados a partir da mesma revisão global.
 5. O organizador pode editar as permissões e mesas de convites pendentes ou árbitros autorizados (sem novo ingresso), ou revogar o acesso. Os convites expiram em duas horas e as credenciais em 24 horas. Recarregar a mesma aba preserva a credencial quando o navegador permite sessionStorage; fechar a aba pode exigir novo convite. O status Autorizado não significa conexão online. Ao encerrar a sessão, todas as credenciais são revogadas.
 
 A comunicação exige uma rede sem isolamento entre clientes. Se o Windows pedir permissão de firewall, permita somente redes privadas confiáveis; não exponha portas ao roteador/internet. Se o IP mudar, utilize o novo endereço; pode ser necessário novo convite. Se a conexão falhar, o resultado só é considerado salvo após confirmação/consulta ao servidor; não há envio em fila.
@@ -70,7 +70,7 @@ A chave de leitura não é convite de árbitro e não dá acesso à administraç
 | Registrar ocorrências | Registra ocorrência geral ou associada a uma rodada individual. |
 | Resolver ou reabrir ocorrências | Encerra ou reabre ocorrência com decisão/motivo obrigatório. |
 
-Conferir, reabrir e gerar exigem autorização para todas as mesas; conferir, reabrir e decidir avanço são exclusivos de competições individuais. Sem permissões, a credencial permite consulta das mesas atribuídas e classificação. As permissões não concedem gestão de convites, encerramento, exportação, edição de participantes ou acesso ao painel administrativo. Para corrigir uma rodada individual conferida, reabra-a primeiro e depois confirme a correção; confira novamente quando terminar. Não é possível reabrir uma rodada anterior à última, nem uma sessão encerrada. O organizador pode ajustar o escopo e as permissões no painel; mudanças são aplicadas no servidor imediatamente e aparecem no cliente na próxima atualização. Uma seleção antiga pode exigir atualização manual.
+Conferir, reabrir e gerar exigem autorização para todas as mesas; conferir, reabrir e decidir avanço são exclusivos de competições individuais. Sem permissões, a credencial permite consulta das mesas atribuídas e classificação. As permissões não concedem gestão de convites, encerramento, exportação, edição de participantes ou acesso ao painel administrativo. Para corrigir uma rodada individual conferida, reabra-a primeiro e depois confirme a correção; confira novamente quando terminar. Não é possível reabrir uma rodada anterior à última, nem uma sessão encerrada. O organizador pode ajustar o escopo e as permissões no painel; mudanças são aplicadas no servidor imediatamente e aparecem no cliente na próxima atualização. Uma alteração que invalide a seleção (escopo, autorização, partida ou rodada) exige nova conferência antes de salvar.
 
 ## Ocorrências e auditoria (v0.2.4-dev)
 
@@ -114,7 +114,8 @@ Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transa
 | 0.1.1-dev | Implementada no código | Lançador Windows portátil e compilação automatizada; validação Windows via CI. |
 | 0.1.0-dev | Implementada | Servidor, SQLite, transferência, painel local, interface do árbitro, espectadores e Modo Telão. |
 | 0.3.1-dev | Implementada | SSE autenticado, reconexão automática do canal e consulta de recuperação. |
-| 0.4.x-dev | Planejada | Reconexão, idempotência, revisão por partida, fila de operações, auditoria e recuperação. |
+| 0.4.0-dev | Implementada | Revisão por partida/tabuleiro, preservação dos seletores e conflitos reais. |
+| 0.4.x-dev | Planejada | Idempotência, fila de operações, auditoria e recuperação após desconexão. |
 | 0.5.0-dev | Planejada | Adaptação multiplataforma e avaliação de janela própria com interface web compartilhada. |
 | 0.6.0-dev | Planejada | APK Android experimental, servidor local e SQLite. |
 | 0.7.0-dev | Planejada | Integração e testes em Windows/Android. |
@@ -124,4 +125,11 @@ O Host permanece separado enquanto amadurece; após a etapa 0.4.x, avaliar migra
 
 ## Sincronização por eventos (v0.3.1-dev)
 
-O indicador de atualização informa se o canal SSE está ativo ou se a aplicação está usando consultas de recuperação. O canal avisa que houve mudança após o commit do SQLite; cada cliente consulta a projeção autorizada, sem tokens na URL. O telão preserva a página e a rotação ao atualizar a mesma rodada. A reconexão consulta a revisão mais recente, sem reenviar operações de edição. Selecione novamente um resultado caso a revisão tenha mudado. A v0.4.x tratará fila de operações, idempotência e conflitos por partida. A comunicação continua HTTP na rede privada, sem portas adicionais.
+O indicador de atualização informa se o canal SSE está ativo ou se a aplicação está usando consultas de recuperação. O canal avisa que houve mudança após o commit do SQLite; cada cliente consulta a projeção autorizada, sem tokens na URL. O telão preserva a página e a rotação ao atualizar a mesma rodada. A reconexão consulta a revisão mais recente, sem reenviar operações de edição. A partir da v0.4.0, seleções de outras mesas permanecem no lugar; a revisão por partida aceita operações independentes. A etapa 0.4.x ainda tratará fila de operações e idempotência. A comunicação continua HTTP na rede privada, sem portas adicionais.
+
+
+## Integridade das edições (v0.4.0-dev)
+
+- O seletor de resultado e seu botão são preservados para partidas inalteradas; a classificação e os outros confrontos continuam atualizando via SSE. O texto “Seleção ainda não salva” diferencia escolha local de resultado confirmado. A seleção fica apenas na página aberta: recarregar ou fechar pode perdê-la. Atualizar manualmente pede confirmação para descartar.
+- O servidor mantém revisão independente por rodada/partida/tabuleiro, persistida no SQLite. Um resultado ou avanço em outra mesa não invalida a edição. Conferir, reabrir ou gerar rodada invalida versões anteriores; autorização, escopo e proteção continuam verificados no servidor. Alterações concorrentes na mesma partida exigem conferência e uma nova escolha. Não há sobrescrita automática.
+- A migração do SQLite é automática e aditiva. Encerre o Host e copie toda a pasta `data/` como backup antes de atualizar; não volte a executar um servidor antigo sobre o banco atualizado. O Core 3.1.1 e os arquivos de transferência permanecem compatíveis. A fila persistente, os IDs idempotentes de operações e o reenvio após desconexão ainda não fazem parte desta versão.
