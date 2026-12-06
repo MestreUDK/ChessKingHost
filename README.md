@@ -1,6 +1,6 @@
 # ♞ ChessKing Host
 
-**v0.4.0-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
+**v0.4.1-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
 
 Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessKing/). Nesta versão de desenvolvimento, importa uma competição individual ou coletiva, guarda a sessão em SQLite e disponibiliza um painel de administração local. Não substitui o Core; não usa Discloud, Supabase nem serviços externos.
 
@@ -16,7 +16,7 @@ Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessK
 
 ## Executar no Windows — pacote portátil (x64)
 
-Baixe o artefato **ChessKing-Host-v0.4.0-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
+Baixe o artefato **ChessKing-Host-v0.4.1-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
 
 O banco permanece em `data/chessking-host.db` dentro da pasta do aplicativo. Para atualizar, pare o Host e preserve a pasta `data/` inteira; faça uma cópia de segurança. Não envie dados ao GitHub. O pacote não é assinado digitalmente e pode provocar avisos do Windows; baixe apenas do repositório confiável. A distribuição portátil é experimental.
 
@@ -115,7 +115,9 @@ Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transa
 | 0.1.0-dev | Implementada | Servidor, SQLite, transferência, painel local, interface do árbitro, espectadores e Modo Telão. |
 | 0.3.1-dev | Implementada | SSE autenticado, reconexão automática do canal e consulta de recuperação. |
 | 0.4.0-dev | Implementada | Revisão por partida/tabuleiro, preservação dos seletores e conflitos reais. |
-| 0.4.x-dev | Planejada | Idempotência, fila de operações, auditoria e recuperação após desconexão. |
+| 0.4.1-dev | Implementada | Identificadores de operações, comprovantes atômicos e reenvio sem duplicação. |
+| 0.4.2-dev | Planejada | Fila persistente e recuperação após desconexão. |
+| 0.4.3-dev | Planejada | Consolidação da segurança e integridade. |
 | 0.5.0-dev | Planejada | Adaptação multiplataforma e avaliação de janela própria com interface web compartilhada. |
 | 0.6.0-dev | Planejada | APK Android experimental, servidor local e SQLite. |
 | 0.7.0-dev | Planejada | Integração e testes em Windows/Android. |
@@ -125,11 +127,18 @@ O Host permanece separado enquanto amadurece; após a etapa 0.4.x, avaliar migra
 
 ## Sincronização por eventos (v0.3.1-dev)
 
-O indicador de atualização informa se o canal SSE está ativo ou se a aplicação está usando consultas de recuperação. O canal avisa que houve mudança após o commit do SQLite; cada cliente consulta a projeção autorizada, sem tokens na URL. O telão preserva a página e a rotação ao atualizar a mesma rodada. A reconexão consulta a revisão mais recente, sem reenviar operações de edição. A partir da v0.4.0, seleções de outras mesas permanecem no lugar; a revisão por partida aceita operações independentes. A etapa 0.4.x ainda tratará fila de operações e idempotência. A comunicação continua HTTP na rede privada, sem portas adicionais.
+O indicador de atualização informa se o canal SSE está ativo ou se a aplicação está usando consultas de recuperação. O canal avisa que houve mudança após o commit do SQLite; cada cliente consulta a projeção autorizada, sem tokens na URL. O telão preserva a página e a rotação ao atualizar a mesma rodada. A reconexão consulta a revisão mais recente. A partir da v0.4.1, operações sem confirmação podem ser reenviadas manualmente com o mesmo identificador. A partir da v0.4.0, seleções de outras mesas permanecem no lugar; a revisão por partida aceita operações independentes. A etapa 0.4.2 tratará a fila persistente de operações. A comunicação continua HTTP na rede privada, sem portas adicionais.
 
 
 ## Integridade das edições (v0.4.0-dev)
 
 - O seletor de resultado e seu botão são preservados para partidas inalteradas; a classificação e os outros confrontos continuam atualizando via SSE. O texto “Seleção ainda não salva” diferencia escolha local de resultado confirmado. A seleção fica apenas na página aberta: recarregar ou fechar pode perdê-la. Atualizar manualmente pede confirmação para descartar.
 - O servidor mantém revisão independente por rodada/partida/tabuleiro, persistida no SQLite. Um resultado ou avanço em outra mesa não invalida a edição. Conferir, reabrir ou gerar rodada invalida versões anteriores; autorização, escopo e proteção continuam verificados no servidor. Alterações concorrentes na mesma partida exigem conferência e uma nova escolha. Não há sobrescrita automática.
-- A migração do SQLite é automática e aditiva. Encerre o Host e copie toda a pasta `data/` como backup antes de atualizar; não volte a executar um servidor antigo sobre o banco atualizado. O Core 3.1.1 e os arquivos de transferência permanecem compatíveis. A fila persistente, os IDs idempotentes de operações e o reenvio após desconexão ainda não fazem parte desta versão.
+- A migração do SQLite é automática e aditiva. Encerre o Host e copie toda a pasta `data/` como backup antes de atualizar; não volte a executar um servidor antigo sobre o banco atualizado. O Core 3.1.1 e os arquivos de transferência permanecem compatíveis. A fila persistente ainda é planejada; a v0.4.1 acrescenta IDs e reenvio manual na aba aberta.
+
+## Operações sem duplicação (v0.4.1-dev)
+
+- Os comandos de competição do organizador e dos árbitros recebem IDs aleatórios de 128 bits. O SQLite registra o comprovante na mesma transação que altera a competição, suas revisões e o histórico. Um reenvio do mesmo ID, conteúdo e revisão, pelo mesmo ator na mesma sessão, recupera a confirmação e a projeção atual sem repetir a alteração, a auditoria ou o evento SSE. Não confundir com a revisão por partida.
+- Se a resposta não chegar em até 12 segundos, houver erro de transporte ou resposta sem comprovante válido, aparece “Operação sem confirmação”. Use **Reenviar / confirmar operação** quando a rede voltar; o corpo original é preservado. Se preferir descartar a tentativa, confira primeiro os resultados/histórico: descartar no navegador não desfaz uma gravação no Host. O reenvio é manual e conserva uma única tentativa por aba, em memória. Fechar ou recarregar a aba pode perdê-la. Não há fila offline persistente nesta versão.
+- Se o ID ainda não foi aplicado, o servidor valida novamente escopo, permissões, revisões e proteção da rodada. Se já foi aplicado, a confirmação não repete a operação e só é acessível com credenciais ainda válidas; a projeção respeita as permissões atuais. IDs com conteúdo divergente são recusados.
+- Escopo: resultados, avanços, geração, conferência, reabertura e ocorrências. Convites, importação, revogação, encerramento de sessão e demais operações administrativas fora do endpoint de comandos não usam este mecanismo. A migração é aditiva; preserve uma cópia de `data/` com o servidor desligado. O HTTP continua sem criptografia; use rede privada.

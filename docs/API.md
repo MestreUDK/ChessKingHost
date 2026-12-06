@@ -1,4 +1,4 @@
-# Contrato — Host v0.4.0-dev
+# Contrato — Host v0.4.1-dev
 
 O servidor local administra uma competição por sessão. Não implementa ainda o contrato remoto completo do Core. A API `/api/v1` usa JSON; todos os comandos do organizador exigem `Origin` exata e `X-ChessKing-CSRF` da configuração local. O painel escuta somente em `127.0.0.1`. A porta opcional LAN oferece leitura e operações autorizadas por árbitros, sem acesso remoto ao painel administrativo. Não há CORS.
 
@@ -77,3 +77,17 @@ As projeções administrativas e de árbitros incluem `games[].gameRevision` (in
 Se a revisão global avançou por outra operação, o comando ainda pode ser aceito se a partida e a proteção da rodada não mudaram. O servidor verifica sessão ativa, rodada atual, revisão de partida, permissões vigentes, escopo e confirmação de correção dentro da transação. Geração, conferência e reabertura invalidam todas as revisões anteriores da rodada. A alteração de uma partida invalida também decisões de avanço dessa mesma partida. O histórico usa a revisão global efetivamente gravada, nunca a revisão antiga enviada. Sem `gameRevision`, vale a regra estrita anterior. Operações de sessão/rodada inteira continuam exigindo revisão global exata.
 
 O SQLite recebe `sessions.round_revision` e a tabela `game_revisions`; partidas legadas sem registro começam em zero. Revisões são metadados internos do Host, não são adicionadas ao backup/retorno do Core. Não executar uma versão antiga sobre banco migrado. Um 409 exige nova consulta e revisão humana; não há reenvio automático ou operação idempotente por ID nesta versão.
+
+## Comprovantes de comandos (v0.4.1-dev)
+
+Os endpoints `POST /api/v1/sessions/:id/command` e `POST /api/v1/arbiter/command` aceitam `operationId` (32 caracteres hexadecimais minúsculos, 128 bits aleatórios) no corpo, ao lado de `revision` e `command`. A ausência do ID mantém compatibilidade com clientes antigos, sem garantia de idempotência. Os clientes atuais sempre enviam o ID. Exemplo:
+
+```json
+{"revision":12,"command":{"type":"result","round":1,"game":4,"gameRevision":8,"result":"1-0","confirm":false},"operationId":"80b44debf3af49e59bf31498a9e140af"}
+```
+
+Resposta: a projeção habitual acrescida de `operation: {id, appliedRevision, replayed}`. `appliedRevision` é a revisão em que a operação foi efetivamente gravada; `revision` na raiz pode ser posterior. `replayed:true` confirma uma gravação anterior, não uma nova alteração. O comprovante não contém token nem cópia da operação: é armazenado seu hash SHA-256 sobre a revisão e comando em JSON com chaves ordenadas, mais a revisão efetiva. O escopo da chave é sessão + identidade do ator (Host ou ID de árbitro) + ID de operação.
+
+Repetir um ID com conteúdo ou revisão diferente retorna 409. IDs inválidos retornam 400. A autenticação precede a consulta; uma credencial revogada/expirada não recupera o comprovante. Reenvios confirmados não produzem novo evento SSE, auditoria ou revisão. Uma transação recusada não grava comprovante. Operações inéditas passam pelas verificações normais de autorização e revisão. Os comprovantes permanecem no SQLite junto da sessão, inclusive após reinício. Não são incluídos nos arquivos de retorno ao Core.
+
+O cliente deve reenviar exatamente o mesmo corpo após falhas de transporte, timeout ou resposta ambígua; não gerar outro ID para a mesma tentativa. Reenvio após conflito real exige nova revisão e decisão explícita do usuário. A v0.4.1 mantém uma tentativa em memória por aba; fila persistente e recuperação após recarga ficam para v0.4.2. Outros endpoints não implementam este contrato.

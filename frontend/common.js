@@ -4,6 +4,30 @@ function el(tag,text,cls){const x=document.createElement(tag);if(text!==undefine
 function btn(label,fn,secondary=false){const b=el('button',label,secondary?'secondary':'');b.type='button';b.addEventListener('click',fn);return b;}
 function msg(target,text,error=false){target.textContent=text;target.className=error?'error':'success';}
 async function api(path,options={}){const r=await fetch('/api/v1'+path,{cache:'no-store',...((!options.method||options.method==='GET')&&typeof AbortSignal.timeout==='function'?{signal:AbortSignal.timeout(12000)}:{}),...options});const data=await r.json();if(!r.ok){const e=Error(data.error||'Falha na comunicação.');e.status=r.status;throw e;}return data;}
+// getRandomValues is available on HTTP LAN origins, unlike crypto.randomUUID.
+function newOperationId(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');}
+function createCommandSender({send,onPending=()=>{}}){
+ let pending=null,sending=false;
+ async function retry(){
+  if(!pending||sending)throw Error('Nenhuma operação disponível para reenvio.');
+  const job=pending;sending=true;onPending(job,true);
+  try{
+   const next=await send(job.path,job.body);
+   if(next?.operation?.id!==job.id||!Number.isSafeInteger(next.operation.appliedRevision)||typeof next.operation.replayed!=='boolean')throw Error('Resposta sem comprovante válido.');
+   pending=null;return next;
+  }catch(e){
+   // A lost or unreadable response, timeout, throttling or server error is not proof of rollback.
+   if(pending!==job)throw Error('Acesso alterado durante a operação. Confira o histórico.');
+   if(!e.status||e.status>=500||e.status===429){job.uncertain=true;throw Error('Confirmação indisponível. Reenvie a mesma operação para verificar se foi gravada.');}
+   if(job.uncertain&&e.status===403)throw Error('Não foi possível confirmar a operação com a autorização atual. Confira o histórico com o organizador.');
+   pending=null;throw e;
+  }finally{sending=false;onPending(pending,false);}
+ }
+ return {submit(path,revision,command){if(pending||sending)throw Error('Confirme ou descarte a operação pendente antes de enviar outra.');const id=newOperationId();pending={path,id,body:JSON.stringify({revision,command,operationId:id}),uncertain:false};return retry();},retry,hasPending:()=>!!pending,forget(){pending=null;onPending(null,false);},discard(){if(sending)return false;pending=null;onPending(null,false);return true;}};
+}
+function commandRequest(path,body,headers){const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),12000);return api(path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body,signal:ac.signal}).finally(()=>clearTimeout(timer));}
+function renderPending(node,job,sending,retry,discard){node.hidden=!job;node.replaceChildren();if(!job)return;node.append(el('strong',sending?'Aguardando confirmação do Host…':'Operação sem confirmação'),el('p','ID: '+job.id+' · '+JSON.parse(job.body).command.type),el('p','O resultado pode já estar salvo. Reenviar com o mesmo ID não duplica a operação. Mantenha esta aba aberta.'));const again=btn('Reenviar / confirmar operação',retry),cancel=btn('Descartar tentativa',discard,true);again.disabled=cancel.disabled=sending;node.append(again,cancel);}
+function warnPending(sender){window.addEventListener('beforeunload',e=>{if(sender.hasPending()){e.preventDefault();e.returnValue='';}});}
 function table(headers,rows){const wrap=el('div',undefined,'table-wrap'),t=el('table'),head=el('thead'),hr=el('tr');headers.forEach(h=>hr.append(el('th',h)));head.append(hr);t.append(head);const body=el('tbody');rows.forEach(row=>{const tr=el('tr');row.forEach(v=>tr.append(el('td',String(v??'—'))));body.append(tr);});t.append(body);wrap.append(t);return wrap;}
 const permissionLabels={result:'Lançar resultados pendentes',correct:'Corrigir resultados registrados',advance:'Decidir avanço em eliminatórias',review:'Conferir rodada',reopen:'Reabrir conferência',generate:'Gerar próxima rodada',incident:'Registrar ocorrências',resolveIncident:'Resolver ou reabrir ocorrências'};
 const permissionText=p=>p?.length?p.map(k=>permissionLabels[k]||k).join(' · '):'Somente consulta';
