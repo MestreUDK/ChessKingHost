@@ -6,28 +6,61 @@ function msg(target,text,error=false){target.textContent=text;target.className=e
 async function api(path,options={}){const r=await fetch('/api/v1'+path,{cache:'no-store',...((!options.method||options.method==='GET')&&typeof AbortSignal.timeout==='function'?{signal:AbortSignal.timeout(12000)}:{}),...options});const data=await r.json();if(!r.ok){const e=Error(data.error||'Falha na comunicação.');e.status=r.status;throw e;}return data;}
 // getRandomValues is available on HTTP LAN origins, unlike crypto.randomUUID.
 function newOperationId(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');}
-function createCommandSender({send,onPending=()=>{}}){
- let pending=null,sending=false;
- async function retry(){
-  if(!pending||sending)throw Error('Nenhuma operação disponível para reenvio.');
-  const job=pending;sending=true;onPending(job,true);
+// Persistent outbox: one storage record per operation, never a bearer token.
+// A successful receipt is the only automatic removal; definitive rejection is
+// retained for explicit reconciliation. The exact body is never rebased.
+function queueStorage(){try{return window.localStorage;}catch{return null;}}
+function createCommandSender({send,storage,scope=null,onPending=()=>{},isOnline=()=>true,now=()=>Date.now()}){
+ let sending=null,activeScope=scope,available=true;
+ const root='chessking-host-outbox-v1:',prefix=()=>root+activeScope+':',idPattern=/^[a-f0-9]{32}$/;
+ const pathOk=(p,s=activeScope)=>s==='admin'?/^\/sessions\/[0-9a-f-]{36}\/command$/.test(p):/^arbiter-[0-9a-f-]{36}$/.test(s||'')&&p==='/arbiter/command';
+ function read(){if(!activeScope)return [];try{const jobs=[];for(let i=0;i<storage.length;i++){const k=storage.key(i);if(!k?.startsWith(prefix()))continue;const j=JSON.parse(storage.getItem(k));const b=JSON.parse(j.body);if(j.scope!==activeScope||!idPattern.test(j.id)||k!==prefix()+j.id||!pathOk(j.path)||b.operationId!==j.id||!Number.isSafeInteger(b.revision)||!b.command||typeof b.command.type!=='string'||!['pending','blocked'].includes(j.state))throw Error('Registro inválido');jobs.push(j);}available=true;return jobs.sort((a,b)=>a.created-b.created||a.id.localeCompare(b.id));}catch{available=false;throw Error('Não foi possível ler a fila local. Confira as permissões de armazenamento do navegador.');}}
+ const key=j=>root+j.scope+':'+j.id;
+ function write(j){try{storage.setItem(key(j),JSON.stringify(j));}catch{available=false;throw Error('Não foi possível guardar a operação no navegador. Nenhum novo envio foi autorizado.');}}
+ function remove(j){try{storage.removeItem(key(j));}catch{available=false;throw Error('Não foi possível remover a tentativa local. Confira o histórico.');}}
+ function notify(){let jobs=[],error='';try{jobs=read();}catch(e){error=e.message;}onPending(jobs,sending,error);}
+ const cmd=j=>JSON.parse(j.body).command;
+ const match=j=>{const c=cmd(j);return JSON.stringify([j.path,c.round,c.game,c.board??-1]);};
+ async function retry(id,automatic=false){
+  if(sending)throw Error('Já existe uma operação em envio.');const j=read().find(x=>x.id===id);if(!j||j.state==='blocked')throw Error('Operação indisponível. Confira o resultado oficial antes de criar outra tentativa.');
+  if(automatic&&(cmd(j).type!=='result'||(j.retryAt||0)>now()))return null;
+  sending=j.id;notify();
   try{
-   const next=await send(job.path,job.body);
-   if(next?.operation?.id!==job.id||!Number.isSafeInteger(next.operation.appliedRevision)||typeof next.operation.replayed!=='boolean')throw Error('Resposta sem comprovante válido.');
-   pending=null;return next;
+   const next=await send(j.path,j.body);
+   if(next?.operation?.id!==j.id||!Number.isSafeInteger(next.operation.appliedRevision)||typeof next.operation.replayed!=='boolean')throw Error('Resposta sem comprovante válido.');
+   remove(j);return next;
   }catch(e){
-   // A lost or unreadable response, timeout, throttling or server error is not proof of rollback.
-   if(pending!==job)throw Error('Acesso alterado durante a operação. Confira o histórico.');
-   if(!e.status||e.status>=500||e.status===429){job.uncertain=true;throw Error('Confirmação indisponível. Reenvie a mesma operação para verificar se foi gravada.');}
-   if(job.uncertain&&e.status===403)throw Error('Não foi possível confirmar a operação com a autorização atual. Confira o histórico com o organizador.');
-   pending=null;throw e;
-  }finally{sending=false;onPending(pending,false);}
+   // A second tab may already have received the same receipt; never recreate a removed entry.
+   if(storage.getItem(key(j))!==null){
+    const definitive=Number.isInteger(e.status)&&e.status>=400&&e.status<500&&![408,425,429].includes(e.status);
+    if(definitive){j.state='blocked';j.error=e.message||'Operação recusada.';}else{j.retryAt=now()+(e.status===429?60000:15000);j.error='Confirmação indisponível. O Host pode já ter gravado a operação.';}
+    write(j);
+   }
+   if(Number.isInteger(e.status)&&e.status>=400&&e.status<500&&![408,425,429].includes(e.status))throw e;
+   throw Error('Confirmação indisponível. Operação guardada na fila local.');
+  }finally{sending=null;notify();}
  }
- return {submit(path,revision,command){if(pending||sending)throw Error('Confirme ou descarte a operação pendente antes de enviar outra.');const id=newOperationId();pending={path,id,body:JSON.stringify({revision,command,operationId:id}),uncertain:false};return retry();},retry,hasPending:()=>!!pending,forget(){pending=null;onPending(null,false);},discard(){if(sending)return false;pending=null;onPending(null,false);return true;}};
+ return {setScope(s){if(sending)throw Error('Aguarde a confirmação em andamento.');activeScope=s;notify();},scope:()=>activeScope,refresh:notify,items:read,hasPending(){try{return !!read().length;}catch{return true;}},autoNext(){try{if(sending)return null;return read().find(j=>j.state==='pending'&&cmd(j).type==='result'&&(j.retryAt||0)<=now())?.id||null;}catch{return null;}},
+  submit(path,revision,command,label=''){
+   if(!activeScope||!pathOk(path))throw Error('Identidade da fila ainda não confirmada.');if(sending)throw Error('Aguarde o envio em andamento.');const jobs=read();
+   if(jobs.length>=100)throw Error('Fila local cheia (100 operações). Confira as tentativas antes de continuar.');
+   const id=newOperationId(),j={id,scope:activeScope,path,body:JSON.stringify({revision,command,operationId:id}),label:String(label).slice(0,160),created:now(),state:'pending',retryAt:0,error:''};
+   if(j.body.length>64000)throw Error('Operação acima do limite local.');
+   if(jobs.length&&(command.type!=='result'||jobs.some(x=>cmd(x).type!=='result'||match(x)===match(j))))throw Error('Resolva a operação pendente relacionada antes de continuar.');
+   write(j);notify(); // Persist before the first network request.
+   if(!isOnline()||jobs.some(x=>x.state==='pending'))return Promise.resolve({queued:true});return retry(id);
+  },retry,discard(id){if(sending)return false;const j=read().find(x=>x.id===id);if(!j)return false;remove(j);notify();return true;},available:()=>available};
+}
+function renderPending(node,jobs,sending,error,retry,discard,enabled=true){
+ node.hidden=!jobs.length&&!error;node.replaceChildren();if(error)node.append(el('p',error,'error'));if(!jobs.length)return;
+ node.append(el('h3',`Fila local · ${jobs.length} operação(ões)`),el('p','Somente resultados já confirmados pelo Host entram na classificação. Resultados enviados serão retomados automaticamente quando a comunicação voltar; outros comandos exigem reenvio manual.'));
+ for(const j of jobs){const c=JSON.parse(j.body).command,box=el('div',undefined,'game');box.append(el('strong',sending===j.id?'Aguardando confirmação…':j.state==='blocked'?'Requer conferência':'Pendente de confirmação'),el('p',`${j.label?j.label+' · ':''}${c.type==='result'?`Rodada ${c.round} · ${c.board===undefined?'Partida '+(c.game+1):'Confronto '+(c.game+1)+' / tabuleiro '+(c.board+1)} · ${c.result}`:c.type}`),el('small','ID: '+j.id+' · '+new Date(j.created).toLocaleString('pt-BR')));
+  if(j.error)box.append(el('p',j.error,j.state==='blocked'?'error':''));if(j.state==='blocked')box.append(el('p','Confira os dados oficiais e o histórico antes de descartar. Para corrigir, selecione novamente com a revisão atual. Não há sobrescrita automática.'));
+  const again=btn('Reenviar / confirmar',()=>retry(j.id)),cancel=btn('Descartar tentativa',()=>discard(j.id),true);again.disabled=!!sending||!enabled||j.state==='blocked';cancel.disabled=!!sending;box.append(again,cancel);node.append(box);
+ }
+ if(!enabled)node.append(el('p','Acesso ainda não validado. Nenhuma tentativa será enviada até a autorização ser confirmada.'));
 }
 function commandRequest(path,body,headers){const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),12000);return api(path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body,signal:ac.signal}).finally(()=>clearTimeout(timer));}
-function renderPending(node,job,sending,retry,discard){node.hidden=!job;node.replaceChildren();if(!job)return;node.append(el('strong',sending?'Aguardando confirmação do Host…':'Operação sem confirmação'),el('p','ID: '+job.id+' · '+JSON.parse(job.body).command.type),el('p','O resultado pode já estar salvo. Reenviar com o mesmo ID não duplica a operação. Mantenha esta aba aberta.'));const again=btn('Reenviar / confirmar operação',retry),cancel=btn('Descartar tentativa',discard,true);again.disabled=cancel.disabled=sending;node.append(again,cancel);}
-function warnPending(sender){window.addEventListener('beforeunload',e=>{if(sender.hasPending()){e.preventDefault();e.returnValue='';}});}
 function table(headers,rows){const wrap=el('div',undefined,'table-wrap'),t=el('table'),head=el('thead'),hr=el('tr');headers.forEach(h=>hr.append(el('th',h)));head.append(hr);t.append(head);const body=el('tbody');rows.forEach(row=>{const tr=el('tr');row.forEach(v=>tr.append(el('td',String(v??'—'))));body.append(tr);});t.append(body);wrap.append(t);return wrap;}
 const permissionLabels={result:'Lançar resultados pendentes',correct:'Corrigir resultados registrados',advance:'Decidir avanço em eliminatórias',review:'Conferir rodada',reopen:'Reabrir conferência',generate:'Gerar próxima rodada',incident:'Registrar ocorrências',resolveIncident:'Resolver ou reabrir ocorrências'};
 const permissionText=p=>p?.length?p.map(k=>permissionLabels[k]||k).join(' · '):'Somente consulta';
@@ -55,11 +88,11 @@ function renderProjection(node,s,edit,canEdit=()=>true,canAdvance=()=>true){
    if(entry&&hasResultDraft(entry.box)){
     const sel=entry.box.querySelector('select[data-saved]');if(sel.value!==g.result)lost.push(`Mesa ${g.table}: seleção ${sel.value||'vazia'} não salva; a partida ou sua autorização mudou. Confira o resultado oficial e selecione novamente.`);
    }
-   const box=el('div',undefined,'game');const next={box,signature,edit,table:g.table};
+   const box=el('div',undefined,'game');box.dataset.gameKey=key;const next={box,signature,edit,table:g.table};
    box.append(el('strong',`${g.table==='Folga'?'Folga':'Mesa '+g.table} · ${g.white}${g.black?' × '+g.black:''}`),el('p',`Resultado: ${g.result??'Pendente'}${g.advance?' · Avança: '+g.advance:''}`));
    if(editable){const row=el('div',undefined,'row'),sel=el('select');sel.setAttribute('aria-label','Resultado mesa '+g.table);const none=el('option','Selecione o resultado');none.value='';sel.append(none);for(const value of results.filter(x=>!s.knockout||x!=='0F-0F')){const o=el('option',value);o.value=value;sel.append(o);}sel.value=g.result||'';sel.dataset.saved=sel.value;
     const save=btn('Salvar',()=>{if(!sel.value||sel.value===g.result)return;if(g.result&&!confirm('Corrigir o resultado já registrado?'))return;next.edit({type:'result',round:s.round,game:g.game,board:g.board,result:sel.value,confirm:!!g.result,gameRevision:g.gameRevision});});
-    const hint=el('small');const update=()=>{const dirty=sel.value!==sel.dataset.saved;hint.textContent=dirty?'Seleção ainda não salva.':'';save.disabled=!sel.value||!dirty;};sel.addEventListener('change',update);update();row.append(sel,save);box.append(row,hint);
+    const hint=el('small');const update=()=>{const dirty=sel.value!==sel.dataset.saved;hint.textContent=sel.dataset.queued||(dirty?'Seleção ainda não salva.':'');save.disabled=!!sel.dataset.queued||!sel.value||!dirty;};sel.addEventListener('change',update);update();row.append(sel,save);box.append(row,hint);
    }
    if(advance)for(const c of g.advanceChoices||[])box.append(btn('Avança: '+c.name,()=>{if(g.advance&&!confirm('Corrigir decisão de avanço?'))return;next.edit({type:'advance',round:s.round,game:g.game,advance:c.id,confirm:!!g.advance,gameRevision:g.gameRevision});},true));
    if(entry){if(cursor===entry.box)cursor=box;entry.box.replaceWith(box);}entry=next;v.entries.set(key,entry);
@@ -73,6 +106,10 @@ function renderProjection(node,s,edit,canEdit=()=>true,canAdvance=()=>true){
  v.standings.replaceChildren(table(s.kind==='team'?['Pos.','Equipe','PC','PT']:['Pos.','Jogador','Pontos'],s.standings.map(p=>s.kind==='team'?[p.position,p.name,p.points,p.boards]:[p.position,p.name,p.points])));
 }
 
+function markQueuedResults(node,jobs,path){
+ const pending=new Map();for(const j of jobs){const c=JSON.parse(j.body).command;if(j.path===path&&c.type==='result')pending.set(JSON.stringify([c.round,c.game,c.board??-1]),(j.state==='blocked'?'Requer conferência: ':'Na fila local, não confirmado: ')+c.result);}
+ for(const box of node.querySelectorAll('[data-game-key]')){const sel=box.querySelector('select[data-saved]');if(!sel)continue;const label=pending.get(box.dataset.gameKey)||'';if((sel.dataset.queued||'')!==label){sel.dataset.queued=label;sel.dispatchEvent(new Event('change'));}}
+}
 // A single set of interface components is used by organizer and arbitrator.
 const incidentLabels={result:'Resultado',conduct:'Conduta',absence:'Ausência / W.O.',pairing:'Emparceiramento',appeal:'Recurso',other:'Outra'};
 function renderIncidents(node,s,command,report,resolve){

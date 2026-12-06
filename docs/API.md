@@ -1,4 +1,4 @@
-# Contrato — Host v0.4.1-dev
+# Contrato — Host v0.4.2-dev
 
 O servidor local administra uma competição por sessão. Não implementa ainda o contrato remoto completo do Core. A API `/api/v1` usa JSON; todos os comandos do organizador exigem `Origin` exata e `X-ChessKing-CSRF` da configuração local. O painel escuta somente em `127.0.0.1`. A porta opcional LAN oferece leitura e operações autorizadas por árbitros, sem acesso remoto ao painel administrativo. Não há CORS.
 
@@ -90,4 +90,4 @@ Resposta: a projeção habitual acrescida de `operation: {id, appliedRevision, r
 
 Repetir um ID com conteúdo ou revisão diferente retorna 409. IDs inválidos retornam 400. A autenticação precede a consulta; uma credencial revogada/expirada não recupera o comprovante. Reenvios confirmados não produzem novo evento SSE, auditoria ou revisão. Uma transação recusada não grava comprovante. Operações inéditas passam pelas verificações normais de autorização e revisão. Os comprovantes permanecem no SQLite junto da sessão, inclusive após reinício. Não são incluídos nos arquivos de retorno ao Core.
 
-O cliente deve reenviar exatamente o mesmo corpo após falhas de transporte, timeout ou resposta ambígua; não gerar outro ID para a mesma tentativa. Reenvio após conflito real exige nova revisão e decisão explícita do usuário. A v0.4.1 mantém uma tentativa em memória por aba; fila persistente e recuperação após recarga ficam para v0.4.2. Outros endpoints não implementam este contrato.
+O cliente deve reenviar exatamente o mesmo corpo após falhas de transporte, timeout ou resposta ambígua; não gerar outro ID para a mesma tentativa. Reenvio após conflito real exige nova revisão e decisão explícita do usuário. A v0.4.2 persiste cada tentativa no navegador antes do envio, mantendo exatamente o corpo original. Resultados são retomados após consulta autenticada; demais comandos exigem confirmação manual. Respostas definitivas de rejeição permanecem na fila para conferência, sem rebase automático. Nenhuma credencial é gravada na fila; a recuperação exige a mesma origem e identidade válida. Outros endpoints não implementam este contrato.

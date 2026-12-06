@@ -34,7 +34,7 @@ function createServer(store,{admin=true,lanPort=null,lanAddress=null,eventOption
   if(method==='GET'&&p==='/display'&&!admin)return file(res,'viewer.html','text/html; charset=utf-8');
   if(method==='GET'&&p==='/arbiter'&&!admin)return file(res,'arbiter.html','text/html; charset=utf-8');
   if(method==='GET'&&Object.hasOwn(staticFiles,p)&&(!admin?p!=='/app.js':!['/viewer.js','/arbiter.js'].includes(p)))return file(res,...staticFiles[p]);
-  if(method==='GET'&&p==='/api/v1/health')return send(res,200,{service:'ChessKing Host',version:'0.4.1-dev',core:'3.1.1',mode:admin?'admin':'viewer'});
+  if(method==='GET'&&p==='/api/v1/health')return send(res,200,{service:'ChessKing Host',version:'0.4.2-dev',core:'3.1.1',mode:admin?'admin':'viewer'});
   if(method==='GET'&&p==='/api/v1/events'){
    if(u.search)throw new HostError('Não envie credenciais na URL.',400);
    let id=null,authorize=null;
