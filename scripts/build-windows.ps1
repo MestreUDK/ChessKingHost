@@ -12,8 +12,8 @@ foreach ($p in @($stage,$tmp)) { if (Test-Path $p) { Remove-Item -Recurse -Force
 $name = "node-$version-win-x64.zip"
 $base = "https://nodejs.org/dist/$version"
 $zip = Join-Path $tmp $name
-Invoke-WebRequest -Uri "$base/$name" -OutFile $zip
-$manifest = (Invoke-WebRequest -Uri "$base/SHASUMS256.txt").Content
+Invoke-WebRequest -Uri "$base/$name" -OutFile $zip -TimeoutSec 120
+$manifest = (Invoke-WebRequest -Uri "$base/SHASUMS256.txt" -TimeoutSec 30).Content
 $line = @($manifest -split "`n" | Where-Object { $_.Trim() -match ('^[a-f0-9]{64}\s+' + [regex]::Escape($name) + '$') })
 if ($line.Count -ne 1) { throw 'Checksum oficial não localizado' }
 $expected = ($line[0].Trim() -split '\s+')[0]
@@ -31,7 +31,7 @@ $launcher = Join-Path $stage 'ChessKing-Host.exe'
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar lançador' }
 & $launcher --check
 if ($LASTEXITCODE -ne 0) { throw 'Falha na verificação do executável' }
-& (Join-Path $runtime 'node.exe') --test tests/*.test.cjs
+& (Join-Path $runtime 'node.exe') ./scripts/run-tests.cjs
 if ($LASTEXITCODE -ne 0) { throw 'Falha nos testes com o runtime portátil' }
 # Exercise the actual packaged launcher and server, without launching a browser.
 function Get-FreePort {
