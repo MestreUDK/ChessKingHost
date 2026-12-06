@@ -13,3 +13,18 @@ header{background:#152c27;color:#f5f7ef;padding:14px max(18px,calc((100vw - 1100
 #viewer-controls label{margin:0}#viewer-controls [aria-pressed=true]{background:var(--soft);border-color:var(--accent)}#status:empty{display:none}#display-options{border-top:1px solid var(--line);padding-top:.7rem}#display-options select{display:block}.display-mode #viewer-main{max-width:1800px;width:100%;padding:12px 20px}.display-mode #data{padding:clamp(12px,2vw,32px)}.display-heading h1{font-size:clamp(28px,4.2vw,60px);margin-bottom:.3rem}.display-heading p{font-size:clamp(14px,1.6vw,24px)}.display-mode #data h2{font-size:clamp(22px,2.8vw,40px)}.display-mode #data table{font-size:clamp(15px,2vw,30px)}.display-mode #data td,.display-mode #data th{padding:clamp(6px,0.8vw,14px);overflow-wrap:anywhere}.display-page{font-size:clamp(13px,1.2vw,18px)}@media(max-width:600px){.display-mode #viewer-main{padding:.5rem}.display-mode #data{padding:.6rem}.display-mode #data table{font-size:14px}}
 
 .connection-state{font-size:.85rem;color:var(--muted);margin:0 0 .6rem}
+
+/* Shared workspace for browser, desktop shell and future mobile WebView. */
+.workspace{gap:.75rem;min-width:0;grid-template-columns:minmax(0,1fr)}
+.workspace-bar{position:sticky;top:0;z-index:5;background:var(--bg);padding:.3rem 0 .45rem;min-width:0;box-shadow:0 5px 8px -7px #0006}
+.workspace-status{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:.35rem .65rem}
+.connection-line,.notice-line{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;min-width:0}
+.connection-line .connection-state{margin:0;font-weight:650}.connection-line small{font-size:.75rem;color:var(--muted)}
+#queue-shortcut{margin:0 0 0 auto;min-height:34px;font-size:.83rem;padding:.35rem .6rem;white-space:normal}#queue-shortcut[data-attention=true]{border-color:var(--accent);background:var(--soft);color:var(--fg)}
+.notice-line p{flex:1 1 10rem;font-size:.87rem;margin:.2rem 0;max-height:4.5em;overflow:auto;overflow-wrap:anywhere}.notice-line p:empty{display:none}.notice-line button{min-height:32px;font-size:.78rem;padding:.2rem .5rem;margin:0}
+.workspace-tabs{display:flex;gap:.35rem;overflow-x:auto;scrollbar-width:thin;padding:.45rem .12rem .25rem;white-space:nowrap;overscroll-behavior-x:contain}
+.workspace-tabs button{flex:0 0 auto;border:1px solid var(--line);background:var(--panel);color:var(--fg);padding:.55rem .75rem;margin:0;min-height:42px;font-size:.9rem}.workspace-tabs button[aria-selected=true]{background:var(--accent);color:var(--on);border-color:var(--accent)}
+.workspace [data-tab-panel]{min-width:0;scroll-margin-top:10rem}.workspace #panel-sessions>section+section,.workspace #panel-access>section+section{margin-top:.75rem}
+.workspace #sync{margin:.1rem 0 .6rem}.workspace #round-actions,.workspace #arbiter-actions{margin-bottom:.5rem}.workspace #pending-operation .game{background:var(--bg)}
+.workspace #content .game:has(select:disabled),.workspace #arbiter-projection .game:has(select:disabled){border-style:dashed}
+@media(max-width:480px){.workspace-bar{padding:.2rem 0}.workspace-tabs button{font-size:.85rem;padding:.5rem .65rem}.connection-line{gap:.3rem}.connection-line small{font-size:.7rem}.notice-line p{font-size:.82rem;max-height:3.6em}#queue-shortcut{font-size:.78rem}}

@@ -1,4 +1,4 @@
-# Contrato — Host v0.4.2-dev
+# Contrato — Host v0.4.3-dev
 
 O servidor local administra uma competição por sessão. Não implementa ainda o contrato remoto completo do Core. A API `/api/v1` usa JSON; todos os comandos do organizador exigem `Origin` exata e `X-ChessKing-CSRF` da configuração local. O painel escuta somente em `127.0.0.1`. A porta opcional LAN oferece leitura e operações autorizadas por árbitros, sem acesso remoto ao painel administrativo. Não há CORS.
 
@@ -91,3 +91,9 @@ Resposta: a projeção habitual acrescida de `operation: {id, appliedRevision, r
 Repetir um ID com conteúdo ou revisão diferente retorna 409. IDs inválidos retornam 400. A autenticação precede a consulta; uma credencial revogada/expirada não recupera o comprovante. Reenvios confirmados não produzem novo evento SSE, auditoria ou revisão. Uma transação recusada não grava comprovante. Operações inéditas passam pelas verificações normais de autorização e revisão. Os comprovantes permanecem no SQLite junto da sessão, inclusive após reinício. Não são incluídos nos arquivos de retorno ao Core.
 
 O cliente deve reenviar exatamente o mesmo corpo após falhas de transporte, timeout ou resposta ambígua; não gerar outro ID para a mesma tentativa. Reenvio após conflito real exige nova revisão e decisão explícita do usuário. A v0.4.2 persiste cada tentativa no navegador antes do envio, mantendo exatamente o corpo original. Resultados são retomados após consulta autenticada; demais comandos exigem confirmação manual. Respostas definitivas de rejeição permanecem na fila para conferência, sem rebase automático. Nenhuma credencial é gravada na fila; a recuperação exige a mesma origem e identidade válida. Outros endpoints não implementam este contrato.
+
+## Endurecimento HTTP e integridade (0.4.3-dev)
+
+Contrato de comandos, comprovantes, SSE e formatos de transferência permanecem iguais. Cabeçalhos de segurança duplicados (`Host`, `Origin`, `Authorization`, `X-ChessKing-CSRF`, `X-ChessKing-Role`) e alvos de requisição absolutos ou iniciados por `//` são recusados. A API de rede exige `Authorization: Bearer <credencial>`; a autorização do árbitro é verificada antes da leitura de um comando e novamente antes de sua execução. Limite de cabeçalhos: 8 KiB; conexões HTTP: 768 por instância, além dos limites SSE existentes. Erros SQLite são retornados como 503 sem mensagem interna; a fila deve manter o corpo e o identificador originais. `Permissions-Policy` desabilita câmera, microfone, geolocalização e pagamentos; a leitura de QR ocorre externamente pelo celular.
+
+O banco é verificado ao iniciar (`quick_check` e `foreign_key_check`). Não há migração de esquema nesta versão. A interface continua fazendo distinção entre resultados locais pendentes e resultados oficiais. HTTPS não foi habilitado e o painel administrativo permanece restrito ao loopback.

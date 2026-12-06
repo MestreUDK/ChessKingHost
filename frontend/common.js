@@ -2,7 +2,25 @@
 const $=id=>document.getElementById(id);
 function el(tag,text,cls){const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x;}
 function btn(label,fn,secondary=false){const b=el('button',label,secondary?'secondary':'');b.type='button';b.addEventListener('click',fn);return b;}
-function msg(target,text,error=false){target.textContent=text;target.className=error?'error':'success';}
+const noticeDismissals=new WeakMap();
+function msg(target,text,error=false){if(error&&noticeDismissals.get(target)===text)return;noticeDismissals.delete(target);target.textContent=text;target.className=error?'error':'success';const dismiss=$('dismiss-notice');if(dismiss)dismiss.hidden=!text;}
+function dismissNotice(target){if(target.className==='error')noticeDismissals.set(target,target.textContent);target.textContent='';$('dismiss-notice').hidden=true;}
+// Shared, non-modal workspace: keep panel nodes mounted, including result controls.
+function setupWorkspace({initial,detail=null,detailTabs=[]}={}){
+ const nav=$('workspace-tabs'),tabs=Array.from(nav.querySelectorAll('[data-tab]')),panels=Array.from(document.querySelectorAll('[data-tab-panel]'));let active=initial,ready=false;
+ function apply(){for(const b of tabs){b.disabled=detailTabs.includes(b.dataset.tab)&&!ready;b.setAttribute('aria-selected',String(b.dataset.tab===active));b.tabIndex=b.dataset.tab===active?0:-1;}
+  if(detail)detail.hidden=!ready||!detailTabs.includes(active);
+  for(const p of panels)p.hidden=p.dataset.tabPanel!==active;
+ }
+ function select(name,focus=false){const b=tabs.find(x=>x.dataset.tab===name);if(!b||b.disabled)return false;active=name;apply();if(focus)b.focus();return true;}
+ for(const b of tabs){b.addEventListener('click',()=>select(b.dataset.tab));b.addEventListener('keydown',e=>{const enabled=tabs.filter(x=>!x.disabled),i=enabled.indexOf(b);let j;if(e.key==='ArrowRight')j=(i+1)%enabled.length;else if(e.key==='ArrowLeft')j=(i+enabled.length-1)%enabled.length;else if(e.key==='Home')j=0;else if(e.key==='End')j=enabled.length-1;else return;e.preventDefault();select(enabled[j].dataset.tab,true);});}
+ $('dismiss-notice').addEventListener('click',()=>dismissNotice($('message')||$('status')));$('queue-shortcut').addEventListener('click',()=>select('queue',true));apply();
+ return {select,ready(v){ready=v;if(!ready&&detailTabs.includes(active))active=initial;apply();},active:()=>active};
+}
+function queueIndicator(jobs,sending,error){const button=$('queue-shortcut');if(!button)return;const blocked=jobs.filter(j=>j.state==='blocked').length;button.textContent=error?'Fila: armazenamento indisponível':`Fila: ${jobs.length}${blocked?' · '+blocked+' para conferir':''}${sending?' · enviando…':''}`;button.dataset.attention=String(!!(error||blocked||jobs.length));button.setAttribute('aria-label',button.textContent+' — abrir fila local');const tab=$('tab-queue');if(tab)tab.textContent='Fila local'+(jobs.length?' ('+jobs.length+')':'');}
+function connectionNotice(active){const n=$('live-state');n.textContent=active?'Eventos ativos':'Consultas de recuperação';}
+function lastContact(){const n=$('last-contact');if(n)n.textContent='Último contato: '+new Date().toLocaleTimeString('pt-BR');}
+
 async function api(path,options={}){const r=await fetch('/api/v1'+path,{cache:'no-store',...((!options.method||options.method==='GET')&&typeof AbortSignal.timeout==='function'?{signal:AbortSignal.timeout(12000)}:{}),...options});const data=await r.json();if(!r.ok){const e=Error(data.error||'Falha na comunicação.');e.status=r.status;throw e;}return data;}
 // getRandomValues is available on HTTP LAN origins, unlike crypto.randomUUID.
 function newOperationId(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');}
@@ -40,19 +58,19 @@ function createCommandSender({send,storage,scope=null,onPending=()=>{},isOnline=
    throw Error('Confirmação indisponível. Operação guardada na fila local.');
   }finally{sending=null;notify();}
  }
- return {setScope(s){if(sending)throw Error('Aguarde a confirmação em andamento.');activeScope=s;notify();},scope:()=>activeScope,refresh:notify,items:read,hasPending(){try{return !!read().length;}catch{return true;}},autoNext(){try{if(sending)return null;return read().find(j=>j.state==='pending'&&cmd(j).type==='result'&&(j.retryAt||0)<=now())?.id||null;}catch{return null;}},
+ return {setScope(s){if(sending)throw Error('Aguarde a confirmação em andamento.');activeScope=s;notify();},scope:()=>activeScope,refresh:notify,items:read,hasPending(path=null){try{return read().some(j=>!path||j.path===path);}catch{return true;}},inFlight:()=>sending!==null,autoNext(){try{if(sending)return null;return read().find(j=>j.state==='pending'&&cmd(j).type==='result'&&(j.retryAt||0)<=now())?.id||null;}catch{return null;}},
   submit(path,revision,command,label=''){
-   if(!activeScope||!pathOk(path))throw Error('Identidade da fila ainda não confirmada.');if(sending)throw Error('Aguarde o envio em andamento.');const jobs=read();
+   if(!activeScope||!pathOk(path))throw Error('Identidade da fila ainda não confirmada.');const jobs=read();
    if(jobs.length>=100)throw Error('Fila local cheia (100 operações). Confira as tentativas antes de continuar.');
    const id=newOperationId(),j={id,scope:activeScope,path,body:JSON.stringify({revision,command,operationId:id}),label:String(label).slice(0,160),created:now(),state:'pending',retryAt:0,error:''};
    if(j.body.length>64000)throw Error('Operação acima do limite local.');
-   if(jobs.length&&(command.type!=='result'||jobs.some(x=>cmd(x).type!=='result'||match(x)===match(j))))throw Error('Resolva a operação pendente relacionada antes de continuar.');
+   const related=jobs.filter(x=>x.path===path);if(related.length&&(command.type!=='result'||related.some(x=>cmd(x).type!=='result'||match(x)===match(j))))throw Error('Há uma operação pendente nesta partida ou rodada. Abra a aba Fila local para conferir ou descartar a tentativa.');
    write(j);notify(); // Persist before the first network request.
-   if(!isOnline()||jobs.some(x=>x.state==='pending'))return Promise.resolve({queued:true});return retry(id);
+   if(sending||!isOnline()||jobs.some(x=>x.state==='pending'))return Promise.resolve({queued:true});return retry(id);
   },retry,discard(id){if(sending)return false;const j=read().find(x=>x.id===id);if(!j)return false;remove(j);notify();return true;},available:()=>available};
 }
 function renderPending(node,jobs,sending,error,retry,discard,enabled=true){
- node.hidden=!jobs.length&&!error;node.replaceChildren();if(error)node.append(el('p',error,'error'));if(!jobs.length)return;
+ queueIndicator(jobs,sending,error);node.replaceChildren();if(error)node.append(el('p',error,'error'));if(!jobs.length){if(!error)node.append(el('p','Nenhuma operação pendente neste dispositivo.'));return;}
  node.append(el('h3',`Fila local · ${jobs.length} operação(ões)`),el('p','Somente resultados já confirmados pelo Host entram na classificação. Resultados enviados serão retomados automaticamente quando a comunicação voltar; outros comandos exigem reenvio manual.'));
  for(const j of jobs){const c=JSON.parse(j.body).command,box=el('div',undefined,'game');box.append(el('strong',sending===j.id?'Aguardando confirmação…':j.state==='blocked'?'Requer conferência':'Pendente de confirmação'),el('p',`${j.label?j.label+' · ':''}${c.type==='result'?`Rodada ${c.round} · ${c.board===undefined?'Partida '+(c.game+1):'Confronto '+(c.game+1)+' / tabuleiro '+(c.board+1)} · ${c.result}`:c.type}`),el('small','ID: '+j.id+' · '+new Date(j.created).toLocaleString('pt-BR')));
   if(j.error)box.append(el('p',j.error,j.state==='blocked'?'error':''));if(j.state==='blocked')box.append(el('p','Confira os dados oficiais e o histórico antes de descartar. Para corrigir, selecione novamente com a revisão atual. Não há sobrescrita automática.'));
@@ -69,15 +87,15 @@ const results=['1-0','½-½','0-1','1F-0F','0F-1F','0F-0F'];
 // while the native mobile picker is open. Only changed cards are replaced.
 const projectionViews=new WeakMap();
 const gameKey=(s,g)=>JSON.stringify([s.round,g.game,g.board??-1]);
-const hasResultDraft=node=>Array.from(node.querySelectorAll('select[data-saved]')).some(x=>x.value!==x.dataset.saved);
-function discardResultDrafts(node){for(const x of node.querySelectorAll('select[data-saved]')){x.value=x.dataset.saved;x.dispatchEvent(new Event('change'));}}
-function renderProjection(node,s,edit,canEdit=()=>true,canAdvance=()=>true){
+const hasResultDraft=node=>Array.from(node.querySelectorAll('select[data-saved]')).some(x=>!x.dataset.queued&&x.value!==x.dataset.saved);
+function discardResultDrafts(node){for(const x of node.querySelectorAll('select[data-saved]')){if(x.dataset.queued)continue;x.value=x.dataset.saved;x.dispatchEvent(new Event('change'));}}
+function renderProjection(node,s,edit,canEdit=()=>true,canAdvance=()=>true,standingsTarget=null){
  const identity=JSON.stringify([s.id??s.member?.id??'viewer',s.kind]);
  let v=projectionViews.get(node);
  if(!v||v.identity!==identity||!node.contains(v.games)){
   v={identity,title:el('h2'),info:el('p'),warning:el('div'),games:el('div'),standings:el('div'),entries:new Map()};projectionViews.set(node,v);
   v.warning.setAttribute('role','status');v.warning.hidden=true;
-  node.replaceChildren(v.title,v.info,el('h3','Última rodada'),v.warning,v.games,el('h3','Classificação'),v.standings);
+  node.replaceChildren(v.title,v.info,el('h3','Última rodada'),v.warning,v.games);if(standingsTarget){standingsTarget.replaceChildren(el('h2','Classificação'),v.standings);}else node.append(el('h3','Classificação'),v.standings);
  }
  v.title.textContent=s.name;v.info.textContent=`${s.kind==='team'?'Equipes':'Individual'} · ${s.format} · Rodada ${s.round||'—'} · Revisão ${s.revision}${s.finished?' · Competição concluída':''}${s.reviewed?' · Rodada conferida':''}`;
  const lost=[],keys=new Set();let cursor=v.games.firstChild;
@@ -92,7 +110,7 @@ function renderProjection(node,s,edit,canEdit=()=>true,canAdvance=()=>true){
    box.append(el('strong',`${g.table==='Folga'?'Folga':'Mesa '+g.table} · ${g.white}${g.black?' × '+g.black:''}`),el('p',`Resultado: ${g.result??'Pendente'}${g.advance?' · Avança: '+g.advance:''}`));
    if(editable){const row=el('div',undefined,'row'),sel=el('select');sel.setAttribute('aria-label','Resultado mesa '+g.table);const none=el('option','Selecione o resultado');none.value='';sel.append(none);for(const value of results.filter(x=>!s.knockout||x!=='0F-0F')){const o=el('option',value);o.value=value;sel.append(o);}sel.value=g.result||'';sel.dataset.saved=sel.value;
     const save=btn('Salvar',()=>{if(!sel.value||sel.value===g.result)return;if(g.result&&!confirm('Corrigir o resultado já registrado?'))return;next.edit({type:'result',round:s.round,game:g.game,board:g.board,result:sel.value,confirm:!!g.result,gameRevision:g.gameRevision});});
-    const hint=el('small');const update=()=>{const dirty=sel.value!==sel.dataset.saved;hint.textContent=sel.dataset.queued||(dirty?'Seleção ainda não salva.':'');save.disabled=!!sel.dataset.queued||!sel.value||!dirty;};sel.addEventListener('change',update);update();row.append(sel,save);box.append(row,hint);
+    const hint=el('small');const update=()=>{const dirty=sel.value!==sel.dataset.saved;hint.textContent=sel.dataset.queued?sel.dataset.queued+' · Consulte a aba Fila local.':(dirty?'Seleção ainda não salva.':'');sel.disabled=!!sel.dataset.queued;save.disabled=!!sel.dataset.queued||!sel.value||!dirty;};sel.addEventListener('change',update);update();row.append(sel,save);box.append(row,hint);
    }
    if(advance)for(const c of g.advanceChoices||[])box.append(btn('Avança: '+c.name,()=>{if(g.advance&&!confirm('Corrigir decisão de avanço?'))return;next.edit({type:'advance',round:s.round,game:g.game,advance:c.id,confirm:!!g.advance,gameRevision:g.gameRevision});},true));
    if(entry){if(cursor===entry.box)cursor=box;entry.box.replaceWith(box);}entry=next;v.entries.set(key,entry);
@@ -107,8 +125,8 @@ function renderProjection(node,s,edit,canEdit=()=>true,canAdvance=()=>true){
 }
 
 function markQueuedResults(node,jobs,path){
- const pending=new Map();for(const j of jobs){const c=JSON.parse(j.body).command;if(j.path===path&&c.type==='result')pending.set(JSON.stringify([c.round,c.game,c.board??-1]),(j.state==='blocked'?'Requer conferência: ':'Na fila local, não confirmado: ')+c.result);}
- for(const box of node.querySelectorAll('[data-game-key]')){const sel=box.querySelector('select[data-saved]');if(!sel)continue;const label=pending.get(box.dataset.gameKey)||'';if((sel.dataset.queued||'')!==label){sel.dataset.queued=label;sel.dispatchEvent(new Event('change'));}}
+ const pending=new Map();for(const j of jobs){const c=JSON.parse(j.body).command;if(j.path===path&&c.type==='result')pending.set(JSON.stringify([c.round,c.game,c.board??-1]),{label:(j.state==='blocked'?'Requer conferência: ':'Na fila local, não confirmado: ')+c.result,result:c.result});}
+ for(const box of node.querySelectorAll('[data-game-key]')){const sel=box.querySelector('select[data-saved]');if(!sel)continue;const queued=pending.get(box.dataset.gameKey),label=queued?.label||'';if((sel.dataset.queued||'')!==label){if(queued&&Array.from(sel.options).some(o=>o.value===queued.result))sel.value=queued.result;sel.dataset.queued=label;sel.dispatchEvent(new Event('change'));}}
 }
 // A single set of interface components is used by organizer and arbitrator.
 const incidentLabels={result:'Resultado',conduct:'Conduta',absence:'Ausência / W.O.',pairing:'Emparceiramento',appeal:'Recurso',other:'Outra'};

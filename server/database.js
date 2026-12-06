@@ -18,7 +18,9 @@ const secret=()=>randomBytes(32).toString('base64url');
 const deadline=hours=>new Date(Date.now()+hours*3600000).toISOString();
 class HostError extends Error{constructor(message,status=400){super(message);this.status=status;}}
 function openStore(filename){
- const db=new DatabaseSync(filename);db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
+ const db=new DatabaseSync(filename);try{
+ const integrity=db.prepare('PRAGMA quick_check').all();if(integrity.length!==1||integrity[0].quick_check!=='ok')throw new HostError('Banco SQLite com falha de integridade. Preserve a pasta data e restaure uma cópia verificada.',503);
+ db.exec('PRAGMA trusted_schema=OFF');db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,transfer_id TEXT NOT NULL UNIQUE,kind TEXT NOT NULL,tournament_id TEXT NOT NULL,request TEXT NOT NULL,payload TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 0,state TEXT NOT NULL CHECK(state IN ('active','closed')),created TEXT NOT NULL,updated TEXT NOT NULL,viewer_hash TEXT);
  CREATE UNIQUE INDEX IF NOT EXISTS active_tournament ON sessions(kind,tournament_id) WHERE state='active';
  CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id),revision INTEGER NOT NULL,at TEXT NOT NULL,action TEXT NOT NULL);`);
@@ -47,7 +49,8 @@ function openStore(filename){
  if(!columns.includes('actor'))db.exec("ALTER TABLE audit ADD COLUMN actor TEXT NOT NULL DEFAULT 'Organizador (Host)'");
  if(!columns.includes('actor_id'))db.exec('ALTER TABLE audit ADD COLUMN actor_id TEXT');
  if(!columns.includes('detail'))db.exec('ALTER TABLE audit ADD COLUMN detail TEXT');
- const listeners=new Set();let pending=null;
+ if(db.prepare('PRAGMA foreign_key_check').get())throw new HostError('Banco SQLite com vínculos inconsistentes. Preserve a pasta data e restaure uma cópia verificada.',503);
+ const listeners=new Set();let pending=null,stopped=false;
  const subscribe=fn=>{listeners.add(fn);return ()=>listeners.delete(fn);};
  const tx=fn=>{db.exec('BEGIN IMMEDIATE');pending=new Set();let v;try{v=fn();db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');pending=null;throw e;}const changed=pending;pending=null;for(const id of changed)for(const fn of [...listeners]){try{fn(id);}catch{/* A notification must never undo or misreport a committed transaction. */}}return v;};
  function get(id){const s=db.prepare('SELECT * FROM sessions WHERE id=?').get(id);if(!s)throw new HostError('Sessão não encontrada.',404);return s;}
@@ -190,6 +193,7 @@ function openStore(filename){
   }else if(role==='arbiter'&&tokenPattern.test(token))row=db.prepare("SELECT s.id FROM sessions s JOIN collaborators c ON s.id=c.session_id WHERE c.token_hash=? AND c.revoked IS NULL AND c.access_expires>? AND s.state='active'").get(hash(token),now());
   if(!row)throw new HostError('Acesso inválido, expirado ou revogado.',403);return row.id;
  }
- return {subscribe,eventSession,importRequest,command,close,auditHistory,exportReturn,exportData,viewer,viewerJoin,view,invite,join,arbiterView,arbiterCommand,updateMember,revoke,get:id=>({...summary(get(id)),...incidents(get(id)),members:members(id),audit:db.prepare('SELECT revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE session_id=? ORDER BY id DESC LIMIT 100').all(id)}),list:()=>db.prepare('SELECT * FROM sessions ORDER BY created DESC').all().map(summary),stop:()=>{listeners.clear();db.close();}};
+ return {subscribe,eventSession,importRequest,command,close,auditHistory,exportReturn,exportData,viewer,viewerJoin,view,invite,join,arbiterView,arbiterCommand,updateMember,revoke,get:id=>({...summary(get(id)),...incidents(get(id)),members:members(id),audit:db.prepare('SELECT revision,at,action,actor,actor_id AS actorId,detail FROM audit WHERE session_id=? ORDER BY id DESC LIMIT 100').all(id)}),list:()=>db.prepare('SELECT * FROM sessions ORDER BY created DESC').all().map(summary),stop:()=>{if(stopped)return;stopped=true;listeners.clear();db.close();}};
+ }catch(e){db.close();throw e;}
 }
 module.exports={openStore,HostError};

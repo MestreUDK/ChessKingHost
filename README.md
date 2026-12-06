@@ -1,6 +1,6 @@
 # ♞ ChessKing Host
 
-**v0.4.2-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
+**v0.4.3-dev · Compatível com ChessKing Core v3.1.1 · Desenvolvido por Prof.º Vinícius de Moraes © 2026**
 
 Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessKing/). Nesta versão de desenvolvimento, importa uma competição individual ou coletiva, guarda a sessão em SQLite e disponibiliza um painel de administração local. Não substitui o Core; não usa Discloud, Supabase nem serviços externos.
 
@@ -16,7 +16,7 @@ Servidor auxiliar opcional para o [ChessKing](https://mestreudk.github.io/ChessK
 
 ## Executar no Windows — pacote portátil (x64)
 
-Baixe o artefato **ChessKing-Host-v0.4.2-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
+Baixe o artefato **ChessKing-Host-v0.4.3-dev-windows-x64** de uma execução bem-sucedida do workflow **Compilar Host para Windows**, na aba Actions do repositório. Extraia o ZIP inteiro em uma pasta gravável, fora de Program Files. Abra `ChessKing-Host.exe` e escolha 1 (somente neste computador) ou 2 (colaboração e visualização na rede privada). O painel abre no navegador padrão quando o servidor estiver pronto. Não é necessário instalar Node.js, Go ou SQLite, nem executar npm install. Mantenha a pasta `runtime/` e os demais arquivos junto ao executável; ele não é um binário isolado. Para fechar, pressione Ctrl+C na janela do Host. Se as portas padrão estiverem ocupadas, use no terminal `ChessKing-Host.exe --local --port=18080` ou `ChessKing-Host.exe --lan --port=18080 --lan-port=18081`.
 
 O banco permanece em `data/chessking-host.db` dentro da pasta do aplicativo. Para atualizar, pare o Host e preserve a pasta `data/` inteira; faça uma cópia de segurança. Não envie dados ao GitHub. O pacote não é assinado digitalmente e pode provocar avisos do Windows; baixe apenas do repositório confiável. A distribuição portátil é experimental.
 
@@ -117,7 +117,7 @@ Cada sessão mantém o pedido original e a carga atualizada. O SQLite usa transa
 | 0.4.0-dev | Implementada | Revisão por partida/tabuleiro, preservação dos seletores e conflitos reais. |
 | 0.4.1-dev | Implementada | Identificadores de operações, comprovantes atômicos e reenvio sem duplicação. |
 | 0.4.2-dev | Implementada | Fila local persistente, recuperação automática de resultados e conflitos explícitos. |
-| 0.4.3-dev | Planejada | Consolidação da segurança e integridade. |
+| 0.4.3-dev | Implementada | Navegação por abas, avisos não bloqueantes, fila por sessão, reforço de HTTP e integridade SQLite. |
 | 0.5.0-dev | Planejada | Adaptação multiplataforma e avaliação de janela própria com interface web compartilhada. |
 | 0.6.0-dev | Planejada | APK Android experimental, servidor local e SQLite. |
 | 0.7.0-dev | Planejada | Integração e testes em Windows/Android. |
@@ -151,3 +151,12 @@ O indicador de atualização informa se o canal SSE está ativo ou se a aplicaç
 - Depois de uma consulta bem-sucedida ao Host, resultados pendentes são reenviados automaticamente com o corpo e ID originais. O botão Reenviar / confirmar permite recuperação manual. Uma resposta ambígua ou erro temporário mantém a tentativa, com intervalo mínimo de 15 segundos (60 em caso de limitação 429). Somente um comprovante válido remove automaticamente a tentativa. Conflitos ou rejeições definitivas ficam marcados para conferência; não há rebase automático, alteração de revisão ou sobrescrita. Após conferir o histórico, descarte a tentativa e selecione novamente se apropriado. Descartar não desfaz uma gravação.
 - A fila fica no navegador/origem (mesmo IP e porta), separada por identidade do árbitro; no organizador, os comandos identificam também a sessão de destino. A fila não armazena token, CSRF ou chave de convite. A credencial continua no sessionStorage da aba. Recarregar a mesma aba quando o servidor está acessível recupera as tentativas enquanto a credencial permanece válida. Fechar a aba, mudar IP/porta, limpar dados do navegador ou perder/expirar a credencial pode impedir a recuperação automática; consulte o organizador e o histórico antes de um novo lançamento. A revogação não transfere tentativas à identidade seguinte. Em um navegador compartilhado, não trate o armazenamento local como criptografado.
 - Uma página já aberta consegue guardar comandos durante uma interrupção. Não há instalação PWA offline no endereço HTTP do Host: não é garantido abrir/recarregar a página enquanto o servidor estiver inacessível. Não limpe dados do navegador enquanto houver tentativas. O backup da pasta `data/` não inclui a fila do navegador. Não houve mudança de esquema SQLite nesta versão; o protocolo de comandos e o Core 3.1.1 continuam compatíveis.
+
+## Espaço de trabalho e segurança (v0.4.3-dev)
+
+- Organizador: Sessões, Rodadas, Classificação, Exportações, Colaboração, Árbitros, Ocorrências, Histórico e Fila local. Árbitro: Acesso, Rodadas, Classificação, Ocorrências e Fila local. As abas mantêm os controles das partidas no DOM e não descartam seleções ao alternar. A barra de conexão, último contato, avisos dispensáveis e contador da fila acompanha a rolagem; no celular, deslize horizontalmente as abas. O botão Fila abre as tentativas sem apagar nenhuma.
+- A fila não impede a navegação. Durante um envio, novas partidas independentes podem ser guardadas localmente. A mesma partida continua protegida até confirmação ou conferência; comandos que afetam toda a sessão/rodada podem exigir resolver a fila relacionada. Confirmações críticas, como encerrar sessão, corrigir resultado e descartar uma tentativa, permanecem. Os controles administrativos não relacionados à fila continuam disponíveis quando não há outro envio em andamento.
+- Um aviso dispensado não descarta operações e não é sobrescrito a cada consulta bem-sucedida. O contador de pendências continua visível. Se houver conflito, confira os dados oficiais e a Fila local antes de criar uma nova tentativa.
+- Na abertura do banco, o SQLite realiza `quick_check` e, após preparar o esquema, `foreign_key_check`; falhas interrompem a inicialização, sem recriar ou excluir o banco. Faça cópias da pasta `data/` com o servidor desligado; não utilize uma versão anterior sobre dados alterados por versões posteriores.
+- HTTP: rejeição de cabeçalhos de segurança duplicados, alvos absolutos e credenciais fora do formato Bearer; validação do árbitro antes da leitura de comandos, limites de cabeçalhos e conexões e encerramento com prazo para conexões remanescentes. Erros internos do SQLite não expõem detalhes ao cliente. Não há novas portas nem mudanças no esquema de armazenamento.
+- A interface web compartilhada é a base para uma futura janela desktop e WebView Android. O executável portátil ainda abre o navegador; não foi gerado APK. A segurança ainda pressupõe rede privada confiável e HTTP sem criptografia, sem publicação na internet. Veja [avaliação de integração e segurança](docs/INTEGRACAO.md).
